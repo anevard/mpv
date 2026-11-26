@@ -761,6 +761,9 @@ static HRESULT fix_format(struct ao *ao, bool align_hack)
          * state->bufferFrameCount));
     MP_VERBOSE(state, "Buffer frame count: %"PRIu32" (%lld us)\n",
                state->bufferFrameCount, bufferDuration / 10);
+    // An exclusive stream is woken once a buffer, a shared one once a period
+    state->event_period_ns = 100 * (state->share_mode == AUDCLNT_SHAREMODE_SHARED
+                                    ? defaultPeriod : bufferDuration);
 
     hr = init_clock(state);
     EXIT_ON_ERROR(hr);

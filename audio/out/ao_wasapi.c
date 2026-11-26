@@ -36,7 +36,8 @@ static UINT64 uint64_scale(UINT64 x, UINT64 num, UINT64 den)
         + ((x % den) * (num % den)) / den;
 }
 
-static HRESULT get_device_delay(struct wasapi_state *state, double *delay_ns)
+static HRESULT get_device_delay(struct wasapi_state *state, double *delay_ns,
+                                double *step_ns)
 {
     UINT64 sample_count = atomic_load(&state->sample_count);
     UINT64 position, qpc_position;
@@ -49,6 +50,8 @@ static HRESULT get_device_delay(struct wasapi_state *state, double *delay_ns)
     // http://msdn.microsoft.com/en-us/library/windows/desktop/dd370889%28v=vs.85%29.aspx
     if (hr == S_FALSE)
         MP_VERBOSE(state, "Possibly inaccurate device position.\n");
+    MP_TRACE(state, "Device position: %"PRIu64" at %"PRIu64" (100 ns)\n",
+             position, qpc_position);
 
     // convert position to number of samples careful to avoid overflow
     UINT64 sample_position = uint64_scale(position,
@@ -78,6 +81,13 @@ static HRESULT get_device_delay(struct wasapi_state *state, double *delay_ns)
         MP_TRACE(state, "Device delay: %g ns\n", *delay_ns);
     }
 
+    // A lasting step in the device's play clock, from accurate positions only
+    *step_ns = 0;
+    if (hr == S_OK) {
+        clockwatch_position(&state->clockwatch, qpc_position * 100, position,
+                            state->clock_frequency, step_ns);
+    }
+
     return S_OK;
 exit_label:
     MP_ERR(state, "Error getting device delay: %s\n", mp_HRESULT_to_str(hr));
@@ -89,10 +99,17 @@ static bool thread_feed(struct ao *ao)
     struct wasapi_state *state = ao->priv;
     HRESULT hr;
 
+    int64_t late_ns = clockwatch_feed(&state->clockwatch, mp_time_ns(),
+                                      state->event_period_ns);
     UINT32 frame_count = state->bufferFrameCount;
     UINT32 padding;
     hr = IAudioClient_GetCurrentPadding(state->pAudioClient, &padding);
     EXIT_ON_ERROR(hr);
+    if (late_ns) {
+        MP_WARN(ao, "Audio feed events %.1f ms apart (period %.1f ms); "
+                "padding %"PRIu32", buffer %"PRIu32"\n", late_ns / 1e6,
+                state->event_period_ns / 1e6, padding, frame_count);
+    }
     bool refill = false;
     if (state->share_mode == AUDCLNT_SHAREMODE_SHARED) {
         // Return if there's nothing to do.
@@ -117,9 +134,17 @@ static bool thread_feed(struct ao *ao)
     MP_TRACE(ao, "Frame to fill: %"PRIu32". Padding: %"PRIu32"\n",
              frame_count, padding);
 
-    double delay_ns;
-    hr = get_device_delay(state, &delay_ns);
+    double delay_ns, step_ns;
+    hr = get_device_delay(state, &delay_ns, &step_ns);
     EXIT_ON_ERROR(hr);
+    if (step_ns) {
+        MP_WARN(ao, "Audio device clock %s %.1f ms (%.0f samples) against the "
+                "system clock in the last second; padding %"PRIu32", "
+                "device delay %.1f ms\n", step_ns > 0 ? "lost" : "gained",
+                fabs(step_ns) / 1e6,
+                fabs(step_ns) * state->format.Format.nSamplesPerSec / 1e9,
+                padding, delay_ns / 1e6);
+    }
     // add the buffer delay
     delay_ns += frame_count * 1e9 / state->format.Format.nSamplesPerSec;
 
@@ -154,6 +179,7 @@ static void thread_pause(struct ao *ao)
 {
     struct wasapi_state *state = ao->priv;
     MP_DBG(state, "Thread Pause\n");
+    clockwatch_restart(&state->clockwatch, false);
     HRESULT hr = IAudioClient_Stop(state->pAudioClient);
     if (FAILED(hr))
         MP_ERR(state, "IAudioClient_Stop returned: %s\n", mp_HRESULT_to_str(hr));
@@ -168,6 +194,7 @@ static void thread_unpause(struct ao *ao)
         MP_ERR(state, "IAudioClient_Start returned %s\n",
                mp_HRESULT_to_str(hr));
     }
+    clockwatch_restart(&state->clockwatch, true);
 }
 
 static void thread_reset(struct ao *ao)

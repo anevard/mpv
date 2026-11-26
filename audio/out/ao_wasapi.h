@@ -34,6 +34,7 @@
 #include "osdep/windows_utils.h"
 #include "internal.h"
 #include "ao.h"
+#include "ao_wasapi_clockwatch.h"
 
 typedef struct change_notify {
     IMMNotificationClient client; // this must be first in the structure!
@@ -82,6 +83,8 @@ typedef struct wasapi_state {
     atomic_ullong sample_count;  // samples per channel written by GetBuffer
     UINT64 clock_frequency;      // scale for position returned by GetPosition
     LARGE_INTEGER qpc_frequency; // frequency of Windows' high resolution timer
+    struct clockwatch clockwatch; // lasting steps in that clock, late feeds
+    int64_t event_period_ns;      // how often feed events come
 
     // WASAPI control
     IAudioSessionControl *pSessionControl; // setting the stream title
