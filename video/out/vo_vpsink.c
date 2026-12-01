@@ -203,6 +203,11 @@ static void fill_fields(struct vo *vo, struct vpsink_slot *s,
     s->display_time_ns = frame->pts > 0 ? frame->pts + p->raw_offset : 0;
     s->duration_ns = frame->duration >= 0 ? (int64_t)frame->duration : -1;
     s->flags = p->discontinuity ? VPSINK_FLAG_DISCONTINUITY : 0;
+    if (img->fields & MP_IMGFIELD_INTERLACED) {
+        s->flags |= VPSINK_FLAG_INTERLACED;
+        if (img->fields & MP_IMGFIELD_TOP_FIRST)
+            s->flags |= VPSINK_FLAG_TOP_FIRST;
+    }
 
     s->tags = (struct vpsink_color_tags){
         .set = img->av_tags.set,
