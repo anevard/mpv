@@ -706,6 +706,7 @@ static const m_option_t mp_opts[] = {
 
     {"af", OPT_SETTINGSLIST(af_settings, &af_obj_list)},
     {"vf", OPT_SETTINGSLIST(vf_settings, &vf_obj_list)},
+    {"vp-ntsc-dvd", OPT_CHOICE(vp_ntsc_dvd, {"no", 0}, {"film", 1}, {"video", 2})},
 
     {"", OPT_SUBSTRUCT(filter_opts, filter_conf)},
 
