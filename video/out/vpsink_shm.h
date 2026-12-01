@@ -97,6 +97,11 @@ enum vpsink_format {
 #define VPSINK_FLAG_STILL           (1u << 1)   // paused redraw: the same
                                                 // picture with new subtitles
                                                 // or OSD text
+#define VPSINK_FLAG_INTERLACED      (1u << 2)   // two fields woven in the
+                                                // frame, as the decoder or a
+                                                // filter marked it
+#define VPSINK_FLAG_TOP_FIRST       (1u << 3)   // with INTERLACED: the top
+                                                // field comes first
 
 // Colour tags as the AVFrame carried them (AVCOL_*). set == 0 means the
 // frame did not come from the decoder, so no tags are known at all.
