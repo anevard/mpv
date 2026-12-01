@@ -82,6 +82,7 @@ struct priv {
     bool osd;                   // also hand over mpv's OSD message as a cue
     bool dv;                    // compose Dolby Vision frames as BGRA8 tunnel
                                 // pictures (vpsink_dv.c)
+    bool dv_hdr10;              // but send an HDR10 base layer as HDR10
     struct vpsink_dv *dvc;      // NULL unless dv
     uint8_t *dm_body;           // DM metadata of the frame being written
     uint8_t *dm_sent;           // DM metadata last embedded under dm_id
@@ -594,8 +595,11 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
         return VO_TRUE;
 
     // Dolby Vision goes out as the tunnel picture a TV-led player sends. A
-    // frame already late is not composed at all.
-    bool dv = p->dvc && vpsink_dv_frame_ok(img);
+    // frame already late is not composed at all. With dv-hdr10, a base layer
+    // the stream tags PQ (profiles 7 and 8.1) goes out as itself, HDR10 with
+    // its metadata; profile 5's base layer is not tagged PQ and stays DV.
+    bool hdr10_base = img->av_tags.set && img->av_tags.trc == AVCOL_TRC_SMPTE2084;
+    bool dv = p->dvc && vpsink_dv_frame_ok(img) && !(p->dv_hdr10 && hdr10_base);
     int64_t late_after = dv ? late_after_ns(frame, p, still) : 0;
     if (late_after && (int64_t)mp_raw_time_ns() > late_after) {
         p->hdr->dv_frames_late += 1;
@@ -888,6 +892,7 @@ const struct vo_driver video_out_vpsink = {
         {"name", OPT_STRING(name)},
         {"osd", OPT_BOOL(osd)},
         {"dv", OPT_BOOL(dv)},
+        {"dv-hdr10", OPT_BOOL(dv_hdr10)},
         {0},
     },
     .options_prefix = "vo-vpsink",
