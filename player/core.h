@@ -174,6 +174,9 @@ struct vo_chain {
     struct mp_pin *filter_src;
     struct mp_pin *dec_src;
 
+    // VP Player: an NTSC DVD's filter graph (static), NULL for any other file
+    const char *vp_dvd_graph;
+
     // - video consists of a single picture, which should be shown only once
     // - do not sync audio to video in any way
     bool is_coverart;

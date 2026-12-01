@@ -352,6 +352,7 @@ typedef struct MPOpts {
     double playback_pitch;
     bool pitch_correction;
     struct m_obj_settings *vf_settings;
+    int vp_ntsc_dvd;                // VP Player: 0 no, 1 film, 2 video
     struct m_obj_settings *af_settings;
     struct filter_opts *filter_opts;
     struct dec_wrapper_opts *dec_wrapper;

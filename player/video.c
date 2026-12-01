@@ -19,6 +19,7 @@
 #include <stdbool.h>
 #include <inttypes.h>
 #include <math.h>
+#include <string.h>
 #include <assert.h>
 
 #include "mpv_talloc.h"
@@ -63,13 +64,109 @@ static const char av_desync_help_text[] =
 "Consider trying `--profile=fast` and/or `--hwdec=auto` as they may help.\n"
 "\n";
 
+// VP Player, --vp-ntsc-dvd: the filters an NTSC DVD (MPEG-2, 480 lines,
+// 29.97 frames a second) needs before SINK, chosen when the file's video
+// chain is built, so a file never changes them part way through. The test
+// reads only the video track's header, which the demuxer filled when the
+// file opened: nothing more is read or decoded, and any other file gets no
+// filter, as without the option. "no", the default: never a filter.
+// An NTSC DVD's decoder gives its frames the exact NTSC rate, 30000/1001:
+// the container's is rounded (29.970000 from a 33.367 ms frame), and
+// repeatfields times the frames it adds only at the exact rate (in mpv
+// they came out untimed, measured).
+// - Film gives back the film's own 23.976 frames: the disc's repeat-field
+//   flags applied (repeatfields), each film frame matched from its two
+//   fields (fieldmatch), a frame with no match deinterlaced (bwdif, only on
+//   the frames fieldmatch marks combed), the repeated fifth frame dropped
+//   (decimate).
+// - Video keeps the disc's fields at a steady 29.97, every frame marked
+//   interlaced, top field first (a bottom-first frame moved down one line
+//   to it), for VP's own deinterlacer. On a film disc, repeatfields stamps
+//   a three-field frame it sends a second time with that frame's own
+//   start, one field early (one frame in five, measured); setpts moves a
+//   frame stamped less than three quarters of a frame after the one
+//   before it one field later, back on the 29.97 steps. A disc stored as
+//   29.97 frames never has so short a gap. The first frame after a seek
+//   has none before it and can be the early one (a 50 ms first frame at
+//   three starts in four, measured), so Video also drops the first timed
+//   frame: of the first two, at most one is early, never both.
+// - A widescreen disc's squeezed picture is resized to square pixels, the
+//   width to the nearest even number (720x480 to 854x480), the height
+//   kept, since VP takes a picture's shape from its pixel count; a 4:3
+//   disc is left as it is.
+// After a seek, repeatfields' first frame carries no time; decimate counts
+// its output times from its first frame's, and from 0 when there is none,
+// so mpv would drop every frame until that count reached the seek point
+// (about 100 s of decoding from 600 s, measured). That frame comes from
+// before the seek point, so mpv would drop it anyway: select drops it
+// first. The last step gives SINK one of the two formats it takes, the
+// samples unchanged.
+#define VP_DVD_FILM "repeatfields,select='not(eq(n,0)*isnan(pts))'," \
+                    "fieldmatch=order=auto:combmatch=full," \
+                    "bwdif=mode=send_frame:deint=interlaced,decimate,"
+#define VP_DVD_VIDEO "repeatfields,select='gte(n,1)*not(isnan(pts))*not(isnan(prev_pts))'," \
+    "setpts='PTS+if(lt(PTS-PREV_INPTS,0.75*1001/30000/TB),0.5*1001/30000/TB,0)'," \
+    "fieldorder=tff,setfield=tff,"
+#define VP_DVD_SQUARE "scale=w=trunc(iw*sar/2+0.5)*2:h=ih:" \
+                      "flags=lanczos+accurate_rnd,setsar=1,"
+#define VP_DVD_FORMAT "format=pix_fmts=nv12|p010le"
+
+static const char *vp_dvd_graph(struct MPContext *mpctx, struct track *track)
+{
+    static const char *const graphs[2][2] = {
+        {VP_DVD_FILM VP_DVD_FORMAT, VP_DVD_FILM VP_DVD_SQUARE VP_DVD_FORMAT},
+        {VP_DVD_VIDEO VP_DVD_FORMAT, VP_DVD_VIDEO VP_DVD_SQUARE VP_DVD_FORMAT},
+    };
+    int mode = mpctx->opts->vp_ntsc_dvd;
+    if (!mode || !track->stream)
+        return NULL;
+
+    struct mp_codec_params *c = track->stream->codec;
+    const char *codec = c->codec;
+    double par = c->par_w > 0 && c->par_h > 0 ? c->par_w / (double)c->par_h : 1;
+    if (!codec || strcmp(codec, "mpeg2video") || c->disp_h != 480 ||
+        fabs(c->fps - 30000.0 / 1001) >= 0.01)
+    {
+        MP_VERBOSE(mpctx, "VP NTSC DVD: not one (%s %dx%d %.3f fps); no filter\n",
+                   codec ? codec : "?", c->disp_w, c->disp_h, c->fps);
+        return NULL;
+    }
+
+    // Widescreen: a display shape nearer 16:9 than 4:3.
+    bool wide = c->disp_w * par / c->disp_h > (4.0 / 3 + 16.0 / 9) / 2;
+    const char *graph = graphs[mode == 2][wide];
+    MP_INFO(mpctx, "VP NTSC DVD (%s %dx%d %.3f fps, pixel shape %.4f), %s: %s\n",
+            codec, c->disp_w, c->disp_h, c->fps, par,
+            mode == 2 ? "video" : "film", graph);
+    return graph;
+}
+
 static bool recreate_video_filters(struct MPContext *mpctx)
 {
     struct MPOpts *opts = mpctx->opts;
     struct vo_chain *vo_c = mpctx->vo_chain;
     mp_assert(vo_c);
 
-    return mp_output_chain_update_filters(vo_c->filter, opts->vf_settings);
+    const char *graph = vo_c->vp_dvd_graph;
+    if (!graph)
+        return mp_output_chain_update_filters(vo_c->filter, opts->vf_settings);
+
+    // The DVD's filters first, then any --vf; the chain keeps its own copy.
+    int num = 0;
+    while (opts->vf_settings && opts->vf_settings[num].name)
+        num++;
+    struct m_obj_settings *list =
+        talloc_zero_array(NULL, struct m_obj_settings, num + 2);
+    list[0] = (struct m_obj_settings){
+        .name = "lavfi",
+        .enabled = true,
+        .attribs = (char *[]){"graph", (char *)graph, NULL},
+    };
+    for (int n = 0; n < num; n++)
+        list[n + 1] = opts->vf_settings[n];
+    bool ok = mp_output_chain_update_filters(vo_c->filter, list);
+    talloc_free(list);
+    return ok;
 }
 
 int reinit_video_filters(struct MPContext *mpctx)
@@ -234,6 +331,8 @@ static bool vo_chain_init_decoder(struct MPContext *mpctx, struct vo_chain *vo_c
     if (!init_video_decoder(mpctx, track))
         return false;
     vo_c->dec_src = track->dec->f->pins[0];
+    if (vo_c->vp_dvd_graph)
+        mp_decoder_wrapper_set_container_fps(track->dec, 30000.0 / 1001);
     vo_c->filter->container_fps =
         mp_decoder_wrapper_get_container_fps(track->dec);
     if (vo_c->is_coverart)
@@ -307,6 +406,7 @@ void reinit_video_chain_src(struct MPContext *mpctx, struct track *track)
         track->vo_c = vo_c;
         vo_c->is_coverart = !!track->attached_picture;
         vo_c->is_sparse = track->stream->still_image || vo_c->is_coverart;
+        vo_c->vp_dvd_graph = vp_dvd_graph(mpctx, track);
         if (!vo_chain_init_decoder(mpctx, vo_c))
             goto err_out;
     }

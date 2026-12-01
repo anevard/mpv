@@ -583,6 +583,16 @@ double mp_decoder_wrapper_get_container_fps(struct mp_decoder_wrapper *d)
     return res;
 }
 
+// The rate each frame carries as its nominal rate from now on, in place of
+// the container's (which may be rounded).
+void mp_decoder_wrapper_set_container_fps(struct mp_decoder_wrapper *d, double fps)
+{
+    struct priv *p = d->f->priv;
+    thread_lock(p);
+    p->fps = fps;
+    thread_unlock(p);
+}
+
 void mp_decoder_wrapper_set_spdif_flag(struct mp_decoder_wrapper *d, bool spdif)
 {
     struct priv *p = d->f->priv;
