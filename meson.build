@@ -77,6 +77,7 @@ sources = files(
     'audio/out/ao_null.c',
     'audio/out/ao_pcm.c',
     'audio/out/buffer.c',
+    'audio/out/spdif_pause.c',
 
     ## Core
     'common/av_common.c',

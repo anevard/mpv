@@ -384,12 +384,18 @@ static int reinit_audio_filters_and_output(struct MPContext *mpctx)
             mp_aframe_set_chmap(out_fmt, &opts->audio_output_channels.chmaps[0]);
     }
 
+    // A bitstream with --vp-pause-bursts runs on while paused, pause bursts
+    // in its gaps; an AO opened with the other setting is not kept.
+    bool pause_bursts = opts->vp_pause_bursts &&
+                        af_fmt_is_spdif(mp_aframe_get_format(out_fmt));
+
     // Weak gapless audio: if the filter output format is the same as the
     // previous one, keep the AO and don't reinit anything.
     // Strong gapless: always keep the AO
-    if ((mpctx->ao_filter_fmt && mpctx->ao && opts->gapless_audio < 0 &&
-         keep_weak_gapless_format(mpctx->ao_filter_fmt, out_fmt)) ||
-        (mpctx->ao && opts->gapless_audio > 0))
+    if (((mpctx->ao_filter_fmt && mpctx->ao && opts->gapless_audio < 0 &&
+          keep_weak_gapless_format(mpctx->ao_filter_fmt, out_fmt)) ||
+         (mpctx->ao && opts->gapless_audio > 0)) &&
+        ao_pause_bursts(mpctx->ao) == pause_bursts)
     {
         ao_chain_set_ao(ao_c, mpctx->ao);
         talloc_free(out_fmt);
@@ -426,6 +432,9 @@ static int reinit_audio_filters_and_output(struct MPContext *mpctx)
 
     if (opts->audio_stream_silence)
         ao_flags |= AO_INIT_STREAM_SILENCE;
+
+    if (pause_bursts)
+        ao_flags |= AO_INIT_STREAM_SILENCE | AO_INIT_PAUSE_BURSTS;
 
     if (opts->audio_exclusive)
         ao_flags |= AO_INIT_EXCLUSIVE;

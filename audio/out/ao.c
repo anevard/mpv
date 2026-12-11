@@ -222,6 +222,7 @@ static struct ao *ao_init(bool probing, struct mpv_global *global,
 
     ao->device = talloc_strdup(ao, dev);
     ao->stream_silence = flags & AO_INIT_STREAM_SILENCE;
+    ao->pause_bursts = flags & AO_INIT_PAUSE_BURSTS;
 
     init_buffer_pre(ao);
 
@@ -453,6 +454,11 @@ const char *ao_get_description(struct ao *ao)
 bool ao_untimed(struct ao *ao)
 {
     return ao->untimed;
+}
+
+bool ao_pause_bursts(struct ao *ao)
+{
+    return ao->pause_bursts;
 }
 
 // ---

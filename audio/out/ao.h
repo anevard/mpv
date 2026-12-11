@@ -57,6 +57,9 @@ enum {
     AO_INIT_EXCLUSIVE = 1 << 3,
     // Initialize with music role.
     AO_INIT_MEDIA_ROLE_MUSIC = 1 << 4,
+    // A bitstream: fill its gaps with IEC 61937 pause bursts (with
+    // AO_INIT_STREAM_SILENCE, so a pause never stops the stream).
+    AO_INIT_PAUSE_BURSTS = 1 << 5,
 };
 
 struct ao_device_desc {
@@ -93,6 +96,7 @@ void ao_get_format(struct ao *ao,
 const char *ao_get_name(struct ao *ao);
 const char *ao_get_description(struct ao *ao);
 bool ao_untimed(struct ao *ao);
+bool ao_pause_bursts(struct ao *ao);
 int ao_control(struct ao *ao, enum aocontrol cmd, void *arg);
 void ao_set_gain(struct ao *ao, float gain);
 double ao_get_delay(struct ao *ao);

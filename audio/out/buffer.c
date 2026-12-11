@@ -23,6 +23,7 @@
 
 #include "ao.h"
 #include "internal.h"
+#include "spdif_pause.h"
 #include "audio/aframe.h"
 #include "audio/format.h"
 
@@ -123,7 +124,11 @@ static int read_buffer(struct ao *ao, void **data, int samples, bool *eof,
     int pos = 0;
     *eof = false;
 
-    while (p->playing && !p->paused && pos < samples) {
+    // With pause bursts, a bitstream burst begun goes out whole, even after
+    // a pause or a reset: a receiver takes a cut one as a broken frame.
+    while (pos < samples && ((p->playing && !p->paused) ||
+           (data && ao->pause_bursts && p->pending &&
+            mp_aframe_get_size(p->pending)))) {
         if (!p->pending || !mp_aframe_get_size(p->pending)) {
             TA_FREEP(&p->pending);
             struct mp_frame frame = mp_pin_out_read(p->input->pins[0]);
@@ -165,9 +170,13 @@ static int read_buffer(struct ao *ao, void **data, int samples, bool *eof,
     // pad with silence (underflow/paused/eof)
     if (pad_silence) {
         for (int n = 0; n < ao->num_planes; n++) {
-            af_fill_silence((char *)data[n] + pos * ao->sstride,
-                    (samples - pos) * ao->sstride,
-                    ao->format);
+            char *gap = (char *)data[n] + pos * ao->sstride;
+            int bytes = (samples - pos) * ao->sstride;
+            if (ao->pause_bursts) {
+                spdif_pause_fill(gap, bytes, ao->format);
+            } else {
+                af_fill_silence(gap, bytes, ao->format);
+            }
         }
     }
 
@@ -326,7 +335,9 @@ void ao_reset(struct ao *ao)
 
     mp_mutex_lock(&p->lock);
 
-    TA_FREEP(&p->pending);
+    // A burst begun goes out whole first (read_buffer).
+    if (!ao->pause_bursts)
+        TA_FREEP(&p->pending);
     mp_async_queue_reset(p->queue);
     mp_filter_reset(p->filter_root);
     mp_async_queue_resume_reading(p->queue);
@@ -595,7 +606,11 @@ bool init_buffer_post(struct ao *ao)
         }
     }
 
-    if (ao->stream_silence) {
+    if (ao->pause_bursts) {
+        MP_INFO(ao, "Bitstream: the stream runs on while paused, its gaps "
+                "filled with pause bursts every %d IEC 60958 frames.\n",
+                spdif_pause_period(ao->format));
+    } else if (ao->stream_silence) {
         MP_WARN(ao, "The --audio-stream-silence option is set. This will break "
                 "certain player behavior.\n");
     }
