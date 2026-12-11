@@ -57,8 +57,8 @@ enum {
     AO_INIT_EXCLUSIVE = 1 << 3,
     // Initialize with music role.
     AO_INIT_MEDIA_ROLE_MUSIC = 1 << 4,
-    // A bitstream: fill its gaps with IEC 61937 pause bursts (with
-    // AO_INIT_STREAM_SILENCE, so a pause never stops the stream).
+    // --vp-pause-bursts (with AO_INIT_STREAM_SILENCE, so a pause never stops
+    // the stream): a bitstream's gaps are IEC 61937 pause bursts.
     AO_INIT_PAUSE_BURSTS = 1 << 5,
 };
 

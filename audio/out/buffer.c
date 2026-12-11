@@ -610,6 +610,9 @@ bool init_buffer_post(struct ao *ao)
         MP_INFO(ao, "Bitstream: the stream runs on while paused, its gaps "
                 "filled with pause bursts every %d IEC 60958 frames.\n",
                 spdif_pause_period(ao->format));
+    } else if (ao->init_flags & AO_INIT_PAUSE_BURSTS) {
+        MP_INFO(ao, "PCM: the stream runs on while paused, its gaps filled "
+                "with silence.\n");
     } else if (ao->stream_silence) {
         MP_WARN(ao, "The --audio-stream-silence option is set. This will break "
                 "certain player behavior.\n");

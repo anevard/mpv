@@ -222,7 +222,7 @@ static struct ao *ao_init(bool probing, struct mpv_global *global,
 
     ao->device = talloc_strdup(ao, dev);
     ao->stream_silence = flags & AO_INIT_STREAM_SILENCE;
-    ao->pause_bursts = flags & AO_INIT_PAUSE_BURSTS;
+    ao->pause_bursts = (flags & AO_INIT_PAUSE_BURSTS) && af_fmt_is_spdif(format);
 
     init_buffer_pre(ao);
 
@@ -456,9 +456,10 @@ bool ao_untimed(struct ao *ao)
     return ao->untimed;
 }
 
+// Opened with --vp-pause-bursts, whatever the format.
 bool ao_pause_bursts(struct ao *ao)
 {
-    return ao->pause_bursts;
+    return ao->init_flags & AO_INIT_PAUSE_BURSTS;
 }
 
 // ---
