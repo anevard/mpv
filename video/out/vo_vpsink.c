@@ -362,10 +362,11 @@ static bool fill_slot_dv(struct vo *vo, struct vpsink_slot *s,
 }
 
 // A frame is late once it would show more than half a frame after its
-// display time. 0: no time to judge by (a paused redraw).
-static int64_t late_after_ns(struct vo_frame *frame, struct priv *p, bool still)
+// display time. 0: not judged. While paused a frame is the only picture
+// until play, so it shows however late; or there is no time to judge by.
+static int64_t late_after_ns(struct vo_frame *frame, struct priv *p)
 {
-    if (still || frame->pts <= 0)
+    if (p->paused || frame->pts <= 0)
         return 0;
     return frame->pts + p->raw_offset + MPMAX(frame->duration, 0) / 2;
 }
@@ -605,7 +606,7 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
     // its metadata; profile 5's base layer is not tagged PQ and stays DV.
     bool hdr10_base = img->av_tags.set && img->av_tags.trc == AVCOL_TRC_SMPTE2084;
     bool dv = p->dvc && vpsink_dv_frame_ok(img) && !(p->dv_hdr10 && hdr10_base);
-    int64_t late_after = dv ? late_after_ns(frame, p, still) : 0;
+    int64_t late_after = dv ? late_after_ns(frame, p) : 0;
     if (late_after && (int64_t)mp_raw_time_ns() > late_after) {
         p->hdr->dv_frames_late += 1;
         return VO_TRUE;
