@@ -1,0 +1,113 @@
+/*
+ * This file is part of mpv.
+ *
+ * mpv is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * mpv is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#include "common/msg.h"
+#include "video/amlogic/aml_display.h"
+#include "video/amlogic/aml_mode.h"
+#include "video/mp_image.h"
+#include "vo.h"
+
+struct priv {
+    struct aml_display *display;
+    double film_fps;            // the rate the display mode was chosen for
+};
+
+// Without a mode for the film, it plays in the mode the display is in.
+static void choose_mode(struct vo *vo, const struct mp_image *film)
+{
+    struct priv *p = vo->priv;
+    const struct aml_display_caps *caps = aml_display_caps(p->display);
+    struct aml_mode_choice choice;
+
+    p->film_fps = film->nominal_fps;
+    if (!aml_mode_choose(caps->modes, caps->num_modes, film->params.w, film->params.h,
+                         film->nominal_fps, &choice))
+    {
+        MP_ERR(vo, "The display has no mode that can be used.\n");
+        return;
+    }
+    if (aml_display_set_mode(p->display, choice.index, choice.fractional))
+        vo_event(vo, VO_EVENT_WIN_STATE);
+}
+
+static void uninit(struct vo *vo)
+{
+    struct priv *p = vo->priv;
+    aml_display_close(p->display);
+    p->display = NULL;
+}
+
+static int preinit(struct vo *vo)
+{
+    struct priv *p = vo->priv;
+    p->display = aml_display_open(vo, vo->log);
+    return p->display ? 0 : -1;
+}
+
+static int query_format(struct vo *vo, int format)
+{
+    return format == IMGFMT_AMLOGIC;
+}
+
+static int reconfig2(struct vo *vo, struct mp_image *img)
+{
+    // The size of mpv's made-up picture says nothing about a film.
+    if (!img->params.force_window)
+        choose_mode(vo, img);
+    return 0;
+}
+
+static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+{
+    struct priv *p = vo->priv;
+    // There is no reconfig2 if the next film differs only in its rate.
+    if (frame->current && frame->current->nominal_fps != p->film_fps)
+        choose_mode(vo, frame->current);
+    return true;
+}
+
+static void flip_page(struct vo *vo)
+{
+}
+
+static int control(struct vo *vo, uint32_t request, void *data)
+{
+    struct priv *p = vo->priv;
+    switch (request) {
+    case VOCTRL_GET_DISPLAY_FPS: {
+        const struct aml_display_caps *caps = aml_display_caps(p->display);
+        if (caps->current < 0)
+            break;
+        *(double *)data = aml_mode_hz(&caps->modes[caps->current], caps->fractional);
+        return VO_TRUE;
+    }
+    }
+    return VO_NOTIMPL;
+}
+
+const struct vo_driver video_out_amlogic = {
+    .description = "Amlogic video chip",
+    .name = "amlogic",
+    .preinit = preinit,
+    .query_format = query_format,
+    .reconfig2 = reconfig2,
+    .control = control,
+    .draw_frame = draw_frame,
+    .flip_page = flip_page,
+    .uninit = uninit,
+    .priv_size = sizeof(struct priv),
+};

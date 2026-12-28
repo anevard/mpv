@@ -67,6 +67,7 @@ extern const struct vo_driver video_out_wlshm;
 extern const struct vo_driver video_out_tct;
 extern const struct vo_driver video_out_sixel;
 extern const struct vo_driver video_out_kitty;
+extern const struct vo_driver video_out_amlogic;
 
 static const struct vo_driver *const video_out_drivers[] =
 {
@@ -115,6 +116,9 @@ static const struct vo_driver *const video_out_drivers[] =
 #endif
 #if HAVE_DRM
     &video_out_drm,
+#endif
+#if HAVE_AMLOGIC
+    &video_out_amlogic,
 #endif
 #if HAVE_SIXEL
     &video_out_sixel,

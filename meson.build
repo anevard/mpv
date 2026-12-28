@@ -992,8 +992,11 @@ amlogic = get_option('amlogic').require(
 )
 features += {'amlogic': amlogic.enabled()}
 if features['amlogic']
-    sources += files('video/amlogic/aml_mode.c',
-                     'video/amlogic/aml_sysfs.c')
+    dependencies += dependency('libdrm', version: '>= 2.4.114')
+    sources += files('video/amlogic/aml_display.c',
+                     'video/amlogic/aml_mode.c',
+                     'video/amlogic/aml_sysfs.c',
+                     'video/out/vo_amlogic.c')
 endif
 
 caca_opt = get_option('caca').require(
