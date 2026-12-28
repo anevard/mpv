@@ -994,6 +994,7 @@ features += {'amlogic': amlogic.enabled()}
 if features['amlogic']
     dependencies += dependency('libdrm', version: '>= 2.4.114')
     sources += files('video/amlogic/aml_display.c',
+                     'video/amlogic/aml_frames.c',
                      'video/amlogic/aml_mode.c',
                      'video/amlogic/aml_overlay.c',
                      'video/amlogic/aml_sysfs.c',
