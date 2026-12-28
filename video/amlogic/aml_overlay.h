@@ -38,8 +38,9 @@ struct aml_overlay *aml_overlay_create(void *ta_parent, struct mpv_global *globa
 // Show what mpv has on the screen now, if it differs from what is shown. The
 // first call always shows a picture, an empty one if there is nothing.
 //  res: AML_OVERLAY_W x AML_OVERLAY_H, with the borders around the film
-// Never waits. Return false if the display did not take the picture: call it
-// again at the next refresh.
+// Never waits. Return false if the display is still busy with the previous
+// picture: call it again at the next refresh. A picture that the driver refuses
+// is not tried again, only the next one that differs.
 bool aml_overlay_draw(struct aml_overlay *o, struct osd_state *osd,
                       struct mp_osd_res res, double pts);
 

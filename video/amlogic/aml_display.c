@@ -483,21 +483,26 @@ error:
     return NULL;
 }
 
-bool aml_display_show_plane(struct aml_display *d, struct aml_display_buffer *buf)
+enum aml_show_result aml_display_show_plane(struct aml_display *d,
+                                            struct aml_display_buffer *buf)
 {
+    int err = ENOMEM;
     drmModeAtomicReq *req = drmModeAtomicAlloc();
-    if (!req)
-        return false;
-    add_plane(d, req, buf, &d->mode);
-    int err = drmModeAtomicCommit(d->fd, req, DRM_MODE_ATOMIC_NONBLOCK, NULL) ? errno : 0;
-    drmModeAtomicFree(req);
+    if (req) {
+        add_plane(d, req, buf, &d->mode);
+        err = drmModeAtomicCommit(d->fd, req, DRM_MODE_ATOMIC_NONBLOCK, NULL) ? errno : 0;
+        drmModeAtomicFree(req);
+    }
     if (!err) {
         d->shown = buf;
-    } else if (err != EBUSY && !d->plane_failed) {
-        MP_ERR(d, "Cannot show the graphics: %s\n", mp_strerror(err));
-        d->plane_failed = true;
+        return AML_SHOWN;
     }
-    return !err;
+    if (err == EBUSY)
+        return AML_SHOW_LATER;
+    if (!d->plane_failed)
+        MP_ERR(d, "Cannot show the graphics: %s\n", mp_strerror(err));
+    d->plane_failed = true;
+    return AML_SHOW_REFUSED;
 }
 
 static void restore(struct aml_display *d)

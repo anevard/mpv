@@ -36,7 +36,7 @@ struct aml_overlay {
     struct mp_draw_sub_cache *cache;
     struct picture pictures[NUM_PICTURES];
     int next;                   // the free one
-    bool waiting;               // it is drawn, but the display has not taken it
+    bool waiting;               // it is drawn, but the display was still busy
     int64_t change_id;          // what was drawn last, 0 for nothing yet
 };
 
@@ -100,9 +100,12 @@ bool aml_overlay_draw(struct aml_overlay *o, struct osd_state *osd,
     }
     talloc_free(sbs);
 
-    if (o->waiting && aml_display_show_plane(o->display, pic->buf)) {
-        o->waiting = false;
-        o->next = (o->next + 1) % NUM_PICTURES;
+    if (o->waiting) {
+        enum aml_show_result result = aml_display_show_plane(o->display, pic->buf);
+        o->waiting = result == AML_SHOW_LATER;
+        // A refused picture never reached the screen, so it is still the free one.
+        if (result == AML_SHOWN)
+            o->next = (o->next + 1) % NUM_PICTURES;
     }
     return !o->waiting;
 }

@@ -64,10 +64,16 @@ bool aml_display_wait_refresh(struct aml_display *d, int64_t *time);
 // The buffer lives until aml_display_close. Return NULL on failure.
 struct aml_display_buffer *aml_display_new_buffer(struct aml_display *d, int w, int h);
 
+enum aml_show_result {
+    AML_SHOWN,
+    AML_SHOW_LATER,     // busy with the previous one: try again at the next refresh
+    AML_SHOW_REFUSED,   // the driver does not take it: do not try this one again
+};
+
 // Show the buffer on the whole screen, over the video, from the next refresh
-// on. Return false if the display has not taken the previous one yet, or on
-// error.
-bool aml_display_show_plane(struct aml_display *d, struct aml_display_buffer *buf);
+// on. Unless the result is AML_SHOWN, the previous one stays on the screen.
+enum aml_show_result aml_display_show_plane(struct aml_display *d,
+                                            struct aml_display_buffer *buf);
 
 // Put the mode and the plane back as they were found, and free everything.
 // NULL is allowed.
