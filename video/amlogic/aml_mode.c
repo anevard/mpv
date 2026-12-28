@@ -22,6 +22,8 @@
 
 // Used when the film's rate is unknown or the display cannot show it.
 #define FALLBACK_RATE 60
+// A higher rate says nothing about the film.
+#define HIGHEST_FILM_RATE 1000
 
 static int area(const struct aml_mode *m)
 {
@@ -100,6 +102,11 @@ bool aml_mode_choose(const struct aml_mode *modes, int num_modes,
                      int film_w, int film_h, double film_fps,
                      struct aml_mode_choice *out)
 {
+    // The rate comes from the file and can be anything. NaN fails both tests.
+    bool known = film_fps > 0 && film_fps <= HIGHEST_FILM_RATE;
+    if (!known)
+        film_fps = 0;
+
     // 23.976, 29.97 and 59.94 are 24, 30 and 60 slowed down by 1000/1001.
     int rate = lrint(film_fps);
     bool fractional = fabs(film_fps * 1001 / 1000 - rate) < fabs(film_fps - rate);
