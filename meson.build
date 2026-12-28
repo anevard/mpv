@@ -992,7 +992,8 @@ amlogic = get_option('amlogic').require(
 )
 features += {'amlogic': amlogic.enabled()}
 if features['amlogic']
-    sources += files('video/amlogic/aml_sysfs.c')
+    sources += files('video/amlogic/aml_mode.c',
+                     'video/amlogic/aml_sysfs.c')
 endif
 
 caca_opt = get_option('caca').require(
