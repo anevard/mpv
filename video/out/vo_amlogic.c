@@ -16,6 +16,7 @@
  */
 
 #include "common/msg.h"
+#include "options/m_option.h"
 #include "video/amlogic/aml_display.h"
 #include "video/amlogic/aml_mode.h"
 #include "video/amlogic/aml_overlay.h"
@@ -27,6 +28,8 @@ struct priv {
     struct aml_overlay *overlay;    // NULL if there was no memory for it
     struct mp_osd_res osd_res;
     double film_fps;            // the rate the display mode was chosen for
+    bool mode_chosen;
+    double initial_fps;         // option: the rate to assume before the first film, 0 for none
 };
 
 // Without a mode for the film, it plays in the mode the display is in.
@@ -37,6 +40,7 @@ static void choose_mode(struct vo *vo, const struct mp_image *film)
     struct aml_mode_choice choice;
 
     p->film_fps = film->nominal_fps;
+    p->mode_chosen = true;
     if (!aml_mode_choose(caps->modes, caps->num_modes, film->params.w, film->params.h,
                          film->nominal_fps, &choice))
     {
@@ -75,11 +79,14 @@ static int query_format(struct vo *vo, int format)
 
 static int reconfig2(struct vo *vo, struct mp_image *img)
 {
-    // The size of mpv's made-up picture says nothing about a film.
-    if (!img->params.force_window)
-        choose_mode(vo, img);
-
     struct priv *p = vo->priv;
+    // The size of mpv's made-up picture says nothing about a film.
+    if (!img->params.force_window) {
+        choose_mode(vo, img);
+    } else if (p->initial_fps && !p->mode_chosen) {
+        choose_mode(vo, &(struct mp_image){.nominal_fps = p->initial_fps});
+    }
+
     struct mp_rect src, dst;
     vo->dwidth = AML_OVERLAY_W;
     vo->dheight = AML_OVERLAY_H;
@@ -127,6 +134,7 @@ static int control(struct vo *vo, uint32_t request, void *data)
     return VO_NOTIMPL;
 }
 
+#define OPT_BASE_STRUCT struct priv
 const struct vo_driver video_out_amlogic = {
     .description = "Amlogic video chip",
     .name = "amlogic",
@@ -138,4 +146,9 @@ const struct vo_driver video_out_amlogic = {
     .flip_page = flip_page,
     .uninit = uninit,
     .priv_size = sizeof(struct priv),
+    .options = (const struct m_option[]) {
+        {"initial-fps", OPT_DOUBLE(initial_fps)},
+        {0},
+    },
+    .options_prefix = "amlogic",
 };
