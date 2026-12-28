@@ -30,7 +30,8 @@ struct aml_display;
 struct aml_display_caps {
     const struct aml_mode *modes;
     int num_modes;
-    int current;        // index of the mode in use, -1 if none
+    bool on;
+    int current;        // index of the mode in use, -1 if off or not in the list
     bool fractional;    // it runs at 1000/1001 of its rate
     bool hdr10, hlg, dolby_vision;
 };

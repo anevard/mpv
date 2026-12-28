@@ -18,11 +18,14 @@
 #include "common/msg.h"
 #include "video/amlogic/aml_display.h"
 #include "video/amlogic/aml_mode.h"
+#include "video/amlogic/aml_overlay.h"
 #include "video/mp_image.h"
 #include "vo.h"
 
 struct priv {
     struct aml_display *display;
+    struct aml_overlay *overlay;    // NULL if there was no memory for it
+    struct mp_osd_res osd_res;
     double film_fps;            // the rate the display mode was chosen for
 };
 
@@ -47,7 +50,9 @@ static void choose_mode(struct vo *vo, const struct mp_image *film)
 static void uninit(struct vo *vo)
 {
     struct priv *p = vo->priv;
+    aml_overlay_destroy(p->overlay);
     aml_display_close(p->display);
+    p->overlay = NULL;
     p->display = NULL;
 }
 
@@ -55,7 +60,12 @@ static int preinit(struct vo *vo)
 {
     struct priv *p = vo->priv;
     p->display = aml_display_open(vo, vo->log);
-    return p->display ? 0 : -1;
+    if (!p->display)
+        return -1;
+    p->overlay = aml_overlay_create(vo, vo->global, p->display);
+    if (!p->overlay)
+        MP_ERR(vo, "Films play without subtitles and messages.\n");
+    return 0;
 }
 
 static int query_format(struct vo *vo, int format)
@@ -68,7 +78,24 @@ static int reconfig2(struct vo *vo, struct mp_image *img)
     // The size of mpv's made-up picture says nothing about a film.
     if (!img->params.force_window)
         choose_mode(vo, img);
+
+    struct priv *p = vo->priv;
+    struct mp_rect src, dst;
+    vo->dwidth = AML_OVERLAY_W;
+    vo->dheight = AML_OVERLAY_H;
+    vo_get_src_dst_rects(vo, &src, &dst, &p->osd_res);
     return 0;
+}
+
+static void draw_overlay(struct vo *vo, double pts)
+{
+    struct priv *p = vo->priv;
+    // A display that is off takes no picture.
+    if (!p->overlay || !aml_display_caps(p->display)->on)
+        return;
+    // In a pause no other picture would bring the next try.
+    if (!aml_overlay_draw(p->overlay, vo->osd, p->osd_res, pts))
+        vo->want_redraw = true;
 }
 
 static bool draw_frame(struct vo *vo, struct vo_frame *frame)
@@ -77,6 +104,7 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
     // There is no reconfig2 if the next film differs only in its rate.
     if (frame->current && frame->current->nominal_fps != p->film_fps)
         choose_mode(vo, frame->current);
+    draw_overlay(vo, frame->current ? frame->current->pts : 0);
     return true;
 }
 

@@ -243,6 +243,7 @@ static bool read_current_mode(struct aml_display *d)
     }
     if (crtc->mode_valid && d->found[CRTC_ACTIVE]) {
         d->found_mode = d->mode = crtc->mode;
+        d->caps.on = true;
         d->caps.fractional = d->found[CONNECTOR_FRACTIONAL];
         // The driver can list a timing twice; aml_mode also takes the first.
         for (int n = 0; n < d->caps.num_modes && d->caps.current < 0; n++) {
@@ -397,6 +398,7 @@ static bool commit_mode(struct aml_display *d, const drmModeModeInfo *mode, bool
     if (ok) {
         d->mode = *mode;
         d->mode_changed = true;
+        d->caps.on = true;
         d->caps.fractional = fractional;
         MP_INFO(d, "Display mode %s%s\n", mode->name, fractional ? " (1000/1001)" : "");
     } else {
