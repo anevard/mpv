@@ -103,8 +103,9 @@ static MP_THREAD_VOID watch_device(void *arg)
 
         if (num == 0)
             f->refused = false;
-        // An error of the device wakes too: the next take reports it.
-        if (num > 0 && fds[1].revents && f->wanted) {
+        // An error wakes too: the next take reports it.
+        bool ready = num > 0 && fds[1].revents;
+        if (f->wanted && (ready || f->failed)) {
             f->wanted = false;
             f->woken = true;
             if (f->wake)
@@ -179,9 +180,19 @@ static bool give_back(struct aml_frames *f, int num, bool show)
     bool was_full = f->num_out == MAX_OUT;
     f->num_out -= num;
     memmove(f->out, f->out + num, f->num_out * sizeof(f->out[0]));
-    if (was_full)
+    if (was_full || !ok)
         unblock_thread(f);
     return ok;
+}
+
+// Give the oldest pictures back as far as the caller is done with them.
+static void give_back_dropped(struct aml_frames *f)
+{
+    int num = 0;
+    while (num < f->num_out && f->out[num]->dropped)
+        num++;
+    if (num)
+        give_back(f, num, false);
 }
 
 enum aml_take_result aml_frames_take(struct aml_frames *f, struct aml_frame **frame)
@@ -191,7 +202,8 @@ enum aml_take_result aml_frames_take(struct aml_frames *f, struct aml_frame **fr
     *frame = NULL;
 
     mp_mutex_lock(&f->lock);
-    if (f->failed) {
+    f->wanted = false;
+    if (f->failed || f->closing) {
         result = AML_TAKE_FAILED;
     } else if (f->num_out == MAX_OUT) {
         f->wanted = true;
@@ -208,7 +220,7 @@ enum aml_take_result aml_frames_take(struct aml_frames *f, struct aml_frame **fr
         };
         atomic_fetch_add(&f->refs, 1);
         f->out[f->num_out++] = new;
-        f->wanted = f->woken = f->refused = false;
+        f->woken = f->refused = false;
         *frame = new;
         result = AML_TAKEN;
     } else if (errno == EAGAIN) {
@@ -242,8 +254,10 @@ bool aml_frames_show(struct aml_frame *frame)
     int n = find_out(f, frame);
     if (n > 0)
         give_back(f, n, false);
-    if (n >= 0)
+    if (n >= 0) {
         shown = give_back(f, 1, true);
+        give_back_dropped(f);
+    }
     mp_mutex_unlock(&f->lock);
     return shown;
 }
@@ -255,11 +269,7 @@ void aml_frames_drop(struct aml_frame *frame)
     if (find_out(f, frame) >= 0) {
         // It has to wait for the earlier ones, and is freed with them.
         frame->dropped = true;
-        int num = 0;
-        while (num < f->num_out && f->out[num]->dropped)
-            num++;
-        if (num)
-            give_back(f, num, false);
+        give_back_dropped(f);
     } else {
         talloc_free(frame);
     }
@@ -282,10 +292,10 @@ void aml_frames_close(struct aml_frames *f)
 {
     if (!f)
         return;
-    aml_frames_new_run(f, NULL, NULL);
     mp_mutex_lock(&f->lock);
     f->closing = true;
     mp_mutex_unlock(&f->lock);
+    aml_frames_new_run(f, NULL, NULL);
     unblock_thread(f);
     mp_thread_join(f->thread);
     close(f->fd);

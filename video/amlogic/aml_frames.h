@@ -23,7 +23,8 @@
 struct mp_log;
 
 // The decoded pictures: takes them from the driver and gives them back, shown
-// or dropped, in the same order. Every call may come from any thread.
+// or dropped, in the same order. Every call may come from any thread, but see
+// aml_frames_close.
 struct aml_frames;
 
 // A picture that was taken. Its pixels stay in the driver.
@@ -65,4 +66,6 @@ void aml_frames_drop(struct aml_frame *frame);
 void aml_frames_new_run(struct aml_frames *f, void (*wake)(void *ctx), void *ctx);
 
 // Drop all pictures still out and close the device. NULL is allowed.
+// No other thread may be in aml_frames_take or aml_frames_new_run by then: f is
+// gone afterwards. A take that comes too late gets no picture.
 void aml_frames_close(struct aml_frames *f);
