@@ -65,6 +65,14 @@ static const struct mp_imgfmt_entry mp_imgfmt_list[] = {
             .flags = MP_IMGFLAG_NE | MP_IMGFLAG_RGB | MP_IMGFLAG_HWACCEL,
         },
     },
+#if HAVE_AMLOGIC
+    [IMGFMT_AMLOGIC - IMGFMT_CUST_BASE] = {
+        .name = "amlogic",
+        .desc = {
+            .flags = MP_IMGFLAG_NE | MP_IMGFLAG_COLOR_YUV | MP_IMGFLAG_HWACCEL,
+        },
+    },
+#endif
     [IMGFMT_YAP8 - IMGFMT_CUST_BASE] = {
         .name = "yap8",
         .desc = {

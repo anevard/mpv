@@ -60,6 +60,7 @@ option('wasapi', type: 'feature', value: 'auto', description: 'WASAPI audio outp
 
 # video output features
 option('amf', type: 'feature', value: 'auto', description: 'AMD AMF')
+option('amlogic', type: 'feature', value: 'disabled', description: 'Amlogic video decoder and output')
 option('caca', type: 'feature', value: 'auto', description: 'CACA')
 option('cocoa', type: 'feature', value: 'auto', description: 'Cocoa')
 option('d3d11', type: 'feature', value: 'auto', description: 'Direct3D 11 video output')

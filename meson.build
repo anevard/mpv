@@ -986,6 +986,15 @@ endif
 
 
 # video output dependencies
+amlogic = get_option('amlogic').require(
+    host_machine.system() == 'linux',
+    error_message: 'the Amlogic driver exists on Linux only!',
+)
+features += {'amlogic': amlogic.enabled()}
+if features['amlogic']
+    sources += files('video/amlogic/aml_sysfs.c')
+endif
+
 caca_opt = get_option('caca').require(
     get_option('gpl'),
     error_message: 'the build is not GPL!',
