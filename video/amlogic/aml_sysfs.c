@@ -93,8 +93,11 @@ bool aml_sysfs_set(struct aml_sysfs *s, const char *path, const char *value)
 
     if (!known) {
         char *first = aml_sysfs_get(s, path);
-        if (!first) {
-            MP_ERR(s, "Cannot read %s, so it is left as it is.\n", path);
+        // An empty value cannot be put back: a write of nothing changes nothing.
+        if (!first || !first[0]) {
+            MP_ERR(s, "%s %s, so it is left as it is.\n", path,
+                   first ? "reads as empty" : "cannot be read");
+            talloc_free(first);
             return false;
         }
         struct saved_value saved = {talloc_strdup(s, path), first};

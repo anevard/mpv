@@ -30,7 +30,7 @@ struct aml_sysfs *aml_sysfs_create(void *ta_parent, struct mp_log *log);
 char *aml_sysfs_get(void *ta_parent, const char *path);
 
 // Write a value. The value found before the first write to a path is
-// remembered; a path that cannot be read is not written.
+// remembered; a path that cannot be read, or reads as empty, is not written.
 bool aml_sysfs_set(struct aml_sysfs *s, const char *path, const char *value);
 
 // Put back every remembered value, the last one changed first, and forget it.
