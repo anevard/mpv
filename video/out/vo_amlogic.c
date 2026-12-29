@@ -95,10 +95,10 @@ static void uninit(struct vo *vo)
 {
     struct priv *p = vo->priv;
     int64_t time;
-    // Nothing else takes the kept picture off the screen. Before the next
-    // refresh, putting the setting back could switch it on again.
-    aml_sysfs_set(p->sysfs, DISABLE_VIDEO, "1");
+    // Nothing else takes the film's last picture off the screen. It may appear
+    // only at the next refresh, and could not be switched off for good before.
     aml_display_wait_refresh(p->display, &time);
+    aml_sysfs_set(p->sysfs, DISABLE_VIDEO, "1");
     withdraw_decoder(vo);
     aml_overlay_destroy(p->overlay);
     aml_display_close(p->display);
