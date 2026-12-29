@@ -1673,6 +1673,15 @@ void update_vo_chain_el_pair(struct MPContext *mpctx)
     if (!mpctx->vo_chain || !mpctx->vo_chain->filter)
         return;
     struct track *track = mpctx->current_track[0][STREAM_VIDEO];
+#if HAVE_AMLOGIC
+    // The video chip decodes one stream only. The demuxer must not go on
+    // reading the other one: nobody takes its packets, so they fill the cache.
+    struct sh_stream *el = track ? sh_stream_dependent_sibling(track->stream) : NULL;
+    if (el && strcmp(mpctx->video_out->driver->name, "amlogic") == 0) {
+        demuxer_select_track(track->demuxer, el, MP_NOPTS_VALUE, false);
+        return;
+    }
+#endif
     mp_output_chain_set_el_stream(mpctx->vo_chain->filter,
         track ? sh_stream_dependent_sibling(track->stream) : NULL);
 }

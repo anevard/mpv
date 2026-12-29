@@ -17,7 +17,9 @@
 
 #include "common/msg.h"
 #include "options/m_option.h"
+#include "video/amlogic/aml.h"
 #include "video/amlogic/aml_display.h"
+#include "video/amlogic/aml_frames.h"
 #include "video/amlogic/aml_mode.h"
 #include "video/amlogic/aml_overlay.h"
 #include "video/mp_image.h"
@@ -26,10 +28,12 @@
 struct priv {
     struct aml_display *display;
     struct aml_overlay *overlay;    // NULL if there was no memory for it
+    struct aml aml;             // for the decoder
     struct mp_osd_res osd_res;
     double film_fps;            // the rate the display mode was chosen for
     bool mode_chosen;
     double initial_fps;         // option: the rate to assume before the first film, 0 for none
+    bool deinterlace;           // option: films go through the driver's deinterlacer
 };
 
 // Without a mode for the film, it plays in the mode the display is in.
@@ -51,9 +55,35 @@ static void choose_mode(struct vo *vo, const struct mp_image *film)
         vo_event(vo, VO_EVENT_WIN_STATE);
 }
 
+// The decoder finds p->aml in mpv's list of devices. If the device cannot be
+// opened there are no films, but the display can still be used.
+static void offer_decoder(struct vo *vo)
+{
+    struct priv *p = vo->priv;
+    p->aml = (struct aml){
+        .hwdec = {.driver_name = "amlogic", .hw_imgfmt = IMGFMT_AMLOGIC},
+        .frames = aml_frames_open(vo->log),
+        .path = p->deinterlace ? AML_FEED_DEINTERLACE : AML_FEED_NO_DEINTERLACE,
+    };
+    vo->hwdec_devs = hwdec_devices_create();
+    hwdec_devices_add(vo->hwdec_devs, &p->aml.hwdec);
+}
+
+// The decoder is gone by now.
+static void withdraw_decoder(struct vo *vo)
+{
+    struct priv *p = vo->priv;
+    aml_frames_close(p->aml.frames);
+    p->aml.frames = NULL;
+    hwdec_devices_remove(vo->hwdec_devs, &p->aml.hwdec);
+    hwdec_devices_destroy(vo->hwdec_devs);
+    vo->hwdec_devs = NULL;
+}
+
 static void uninit(struct vo *vo)
 {
     struct priv *p = vo->priv;
+    withdraw_decoder(vo);
     aml_overlay_destroy(p->overlay);
     aml_display_close(p->display);
     p->overlay = NULL;
@@ -69,6 +99,7 @@ static int preinit(struct vo *vo)
     p->overlay = aml_overlay_create(vo, vo->global, p->display);
     if (!p->overlay)
         MP_ERR(vo, "Films play without subtitles and messages.\n");
+    offer_decoder(vo);
     return 0;
 }
 
@@ -146,7 +177,11 @@ const struct vo_driver video_out_amlogic = {
     .flip_page = flip_page,
     .uninit = uninit,
     .priv_size = sizeof(struct priv),
+    .priv_defaults = &(const struct priv) {
+        .deinterlace = true,
+    },
     .options = (const struct m_option[]) {
+        {"deinterlace", OPT_BOOL(deinterlace)},
         {"initial-fps", OPT_DOUBLE(initial_fps)},
         {0},
     },

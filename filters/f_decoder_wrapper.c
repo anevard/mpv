@@ -53,6 +53,10 @@
 #include "f_lavfi.h"
 #include "filter_internal.h"
 
+#if HAVE_AMLOGIC
+#include "video/amlogic/aml.h"
+#endif
+
 struct dec_queue_opts {
     bool use_queue;
     int64_t max_bytes;
@@ -439,6 +443,14 @@ static bool reinit_decoder(struct priv *p)
         driver = &vd_lavc;
         user_list = p->opts->video_decoders;
         fallback = "h264";
+#if HAVE_AMLOGIC
+        // This output can show the pictures of its own decoder only.
+        if (mp_filter_load_hwdec_device(p->decf, IMGFMT_AMLOGIC, AV_HWDEVICE_TYPE_NONE)) {
+            driver = &vd_amlogic;
+            list = talloc_zero(NULL, struct mp_decoder_list);
+            driver->add_decoders(list);
+        }
+#endif
     } else if (p->codec->type == STREAM_AUDIO) {
         driver = &ad_lavc;
         user_list = p->opts->audio_decoders;

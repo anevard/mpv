@@ -1,0 +1,35 @@
+/*
+ * This file is part of mpv.
+ *
+ * mpv is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * mpv is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#pragma once
+
+#include "video/amlogic/aml_feed.h"
+#include "video/hwdec.h"
+
+struct aml_frames;
+struct mp_decoder_fns;
+
+// What the output has for the decoder. It is in the output's list of devices,
+// under IMGFMT_AMLOGIC, for as long as the output is there.
+struct aml {
+    struct mp_hwdec_ctx hwdec;  // the entry in that list, so it comes first
+    struct aml_frames *frames;  // NULL if the device could not be opened
+    enum aml_feed_path path;
+};
+
+// The only decoder whose pictures this output can show.
+extern const struct mp_decoder_fns vd_amlogic;
