@@ -23,11 +23,18 @@
 #include "video/amlogic/aml_frames.h"
 #include "video/amlogic/aml_mode.h"
 #include "video/amlogic/aml_overlay.h"
+#include "video/amlogic/aml_sysfs.h"
 #include "video/mp_image.h"
 #include "vo.h"
 
+// 1: the picture goes black when a decoder closes, as at each seek. 0: the
+// driver keeps the last one until the next decoder has a picture.
+#define BLACKOUT_POLICY "/sys/class/video/blackout_policy"
+#define DISABLE_VIDEO "/sys/class/video/disable_video"
+
 struct priv {
     struct aml_display *display;
+    struct aml_sysfs *sysfs;
     struct aml_overlay *overlay;    // NULL if there was no memory for it
     struct aml aml;             // for the decoder
     struct mp_osd_res osd_res;
@@ -87,9 +94,15 @@ static void withdraw_decoder(struct vo *vo)
 static void uninit(struct vo *vo)
 {
     struct priv *p = vo->priv;
+    int64_t time;
+    // Nothing else takes the kept picture off the screen. Before the next
+    // refresh, putting the setting back could switch it on again.
+    aml_sysfs_set(p->sysfs, DISABLE_VIDEO, "1");
+    aml_display_wait_refresh(p->display, &time);
     withdraw_decoder(vo);
     aml_overlay_destroy(p->overlay);
     aml_display_close(p->display);
+    aml_sysfs_restore_all(p->sysfs);
     p->overlay = NULL;
     p->display = NULL;
 }
@@ -100,6 +113,8 @@ static int preinit(struct vo *vo)
     p->display = aml_display_open(vo, vo->log);
     if (!p->display)
         return -1;
+    p->sysfs = aml_sysfs_create(vo, vo->log);
+    aml_sysfs_set(p->sysfs, BLACKOUT_POLICY, "0");
     p->overlay = aml_overlay_create(vo, vo->global, p->display);
     if (!p->overlay)
         MP_ERR(vo, "Films play without subtitles and messages.\n");
