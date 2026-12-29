@@ -31,9 +31,11 @@
 #include "common/common.h"
 #include "common/msg.h"
 #include "mpv_talloc.h"
+#include "osdep/timer.h"
 
 #define DRIVER_NAME "meson"
 #define MAX_CARDS 16
+#define NO_WAIT_S 10    // after a wait for a refresh has failed
 
 // Bits of the connector's hdr_cap property.
 #define HDR_CAP_PQ  (1 << 3)
@@ -86,6 +88,7 @@ struct aml_display {
     struct aml_display_buffer **buffers;
     int num_buffers;
     struct aml_display_buffer *shown;
+    int64_t next_wait;                  // no wait for a refresh before this time
     bool mode_changed;
     bool plane_failed;
 };
@@ -430,6 +433,10 @@ bool aml_display_commit_again(struct aml_display *d)
 
 bool aml_display_wait_refresh(struct aml_display *d, int64_t *time)
 {
+    // If the display has stopped, the kernel gives up after 3 s. Waiting that
+    // long for each picture would stop the film as well.
+    if (!d->caps.on || mp_time_ns() < d->next_wait)
+        return false;
     drmVBlank vbl = {
         .request = {
             .type = DRM_VBLANK_RELATIVE | ((d->pipe << DRM_VBLANK_HIGH_CRTC_SHIFT) &
@@ -437,8 +444,11 @@ bool aml_display_wait_refresh(struct aml_display *d, int64_t *time)
             .sequence = 1,
         },
     };
-    if (drmWaitVBlank(d->fd, &vbl))
+    if (drmWaitVBlank(d->fd, &vbl)) {
+        MP_WARN(d, "Cannot wait for the display's refresh: %s\n", mp_strerror(errno));
+        d->next_wait = mp_time_ns() + MP_TIME_S_TO_NS(NO_WAIT_S);
         return false;
+    }
     *time = vbl.reply.tval_sec * INT64_C(1000000000) + vbl.reply.tval_usec * INT64_C(1000);
     return true;
 }

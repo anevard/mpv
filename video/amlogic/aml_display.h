@@ -58,7 +58,9 @@ bool aml_display_set_mode(struct aml_display *d, int index, bool fractional);
 // and depth again.
 bool aml_display_commit_again(struct aml_display *d);
 
-// Wait for the next refresh and give its time (CLOCK_MONOTONIC, ns).
+// Wait for the next refresh and give its time (CLOCK_MONOTONIC, ns). Return
+// false if the display is off, or if no refresh came within 3 s. After such a
+// failure it returns false at once for 10 s.
 bool aml_display_wait_refresh(struct aml_display *d, int64_t *time);
 
 // The buffer lives until aml_display_close. Return NULL on failure.
