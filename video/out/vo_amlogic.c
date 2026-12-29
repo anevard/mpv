@@ -17,6 +17,7 @@
 
 #include "common/msg.h"
 #include "options/m_option.h"
+#include "osdep/timer.h"
 #include "video/amlogic/aml.h"
 #include "video/amlogic/aml_display.h"
 #include "video/amlogic/aml_frames.h"
@@ -30,6 +31,9 @@ struct priv {
     struct aml_overlay *overlay;    // NULL if there was no memory for it
     struct aml aml;             // for the decoder
     struct mp_osd_res osd_res;
+    struct aml_frame *picture;  // of the frame drawn last, NULL if it has none
+    bool redraw;                // that frame is only drawn once more
+    int64_t refresh_time;       // when the chip took the picture, 0 if unknown
     double film_fps;            // the rate the display mode was chosen for
     bool mode_chosen;
     double initial_fps;         // option: the rate to assume before the first film, 0 for none
@@ -143,11 +147,35 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
     if (frame->current && frame->current->nominal_fps != p->film_fps)
         choose_mode(vo, frame->current);
     draw_overlay(vo, frame->current ? frame->current->pts : 0);
+    p->picture = frame->current ? (void *)frame->current->planes[3] : NULL;
+    p->redraw = frame->redraw;
     return true;
 }
 
+// The chip takes one picture at a refresh. This returns after the refresh that
+// takes the new one, so that the next cannot be released before it.
 static void flip_page(struct vo *vo)
 {
+    struct priv *p = vo->priv;
+    int64_t time;
+    p->refresh_time = 0;
+    // Nothing new to show, and a wait could make the next picture late.
+    if (p->redraw)
+        return;
+    // A picture shown before, or one from before a seek, is refused.
+    if (p->picture)
+        aml_frames_show(p->picture);
+    if (aml_display_wait_refresh(p->display, &time))
+        p->refresh_time = mp_time_ns_from_clock(CLOCK_MONOTONIC, time);
+}
+
+// The picture is on the screen one refresh after the chip took it. That is so
+// for every picture: with the later time, mpv would take them all for late.
+static void get_vsync(struct vo *vo, struct vo_vsync_info *info)
+{
+    struct priv *p = vo->priv;
+    info->displayed_time = p->refresh_time;
+    info->refresh_kind = VO_REFRESH_FIXED;
 }
 
 static int control(struct vo *vo, uint32_t request, void *data)
@@ -175,6 +203,7 @@ const struct vo_driver video_out_amlogic = {
     .control = control,
     .draw_frame = draw_frame,
     .flip_page = flip_page,
+    .get_vsync = get_vsync,
     .uninit = uninit,
     .priv_size = sizeof(struct priv),
     .priv_defaults = &(const struct priv) {
