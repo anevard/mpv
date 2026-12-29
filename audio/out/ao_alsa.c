@@ -34,6 +34,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "config.h"
 #include "options/options.h"
 #include "options/m_config.h"
 #include "options/m_option.h"
@@ -633,6 +634,22 @@ alsa_error:
     snd_config_update_free_global();
 }
 
+#if HAVE_AMLOGIC
+// The driver of this card says that it can pause. After the end of a pause it
+// says that it runs, but it plays nothing until it is prepared again.
+static bool is_lost_by_pause(snd_pcm_t *pcm)
+{
+    snd_pcm_info_t *info;
+    snd_pcm_info_alloca(&info);
+    char *card = NULL;
+    bool lost = snd_pcm_info(pcm, info) >= 0 &&
+                snd_card_get_name(snd_pcm_info_get_card(info), &card) >= 0 &&
+                strcmp(card, "AML-AUGESOUND") == 0;
+    free(card);
+    return lost;
+}
+#endif
+
 #define INIT_DEVICE_ERR_GENERIC -1
 #define INIT_DEVICE_ERR_HWPARAMS -2
 static int init_device(struct ao *ao, int mode)
@@ -826,6 +843,10 @@ static int init_device(struct ao *ao, int mode)
     CHECK_ALSA_ERROR("Unable to get period size");
 
     p->can_pause = snd_pcm_hw_params_can_pause(alsa_hwparams);
+#if HAVE_AMLOGIC
+    if (is_lost_by_pause(p->alsa))
+        p->can_pause = false;
+#endif
 
     snd_pcm_sw_params_t *alsa_swparams;
     snd_pcm_sw_params_alloca(&alsa_swparams);
