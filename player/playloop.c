@@ -21,6 +21,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "config.h"
+
 #include "client.h"
 #include "command.h"
 #include "core.h"
@@ -1315,6 +1317,13 @@ static void handle_eof(struct MPContext *mpctx)
             if (!s.eof)
                 return;
         }
+#if HAVE_AMLOGIC
+        /* The last picture can still be waiting for its refresh, above all when
+         * the sound ends first. The video chip has it only as long as the
+         * decoder is there. */
+        if (mpctx->vo_chain)
+            vo_wait_frame(mpctx->vo_chain->vo);
+#endif
         mpctx->stop_play = AT_END_OF_FILE;
     }
 }
