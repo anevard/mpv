@@ -41,7 +41,10 @@ struct aml_frames *aml_frames_open(struct mp_log *log);
 
 enum aml_take_result {
     AML_TAKEN,
-    AML_TAKE_LATER,     // none is ready, or 16 are out: wake is called once when to try again
+    // None is ready: wake is called once when to try again, at the latest after
+    // 10 ms, so that the caller can also look for the end or for a hang.
+    // Or 16 are out: the same, but not before one of them is given back.
+    AML_TAKE_LATER,
     AML_TAKE_FAILED,    // no more pictures before the next run
 };
 

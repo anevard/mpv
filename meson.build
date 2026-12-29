@@ -1000,6 +1000,7 @@ if features['amlogic']
                      'video/amlogic/aml_mode.c',
                      'video/amlogic/aml_overlay.c',
                      'video/amlogic/aml_sysfs.c',
+                     'video/amlogic/aml_times.c',
                      'video/out/vo_amlogic.c')
 endif
 

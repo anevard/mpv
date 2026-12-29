@@ -37,8 +37,10 @@
 // The driver gives out no more pictures than this at a time.
 #define MAX_OUT 16
 
-// The driver can report a picture as ready and still not give it, for example
-// while the display has too many waiting. Nothing tells when that is over.
+// The decoder is woken after this time without a picture too. Nothing tells
+// that the film is over, or that the chip needs more data for the next picture.
+// The driver can also report a picture as ready and still not give it, for
+// example while the display has too many waiting, and not tell when that is over.
 #define RETRY_MS 10
 
 struct aml_frames {
@@ -54,7 +56,7 @@ struct aml_frames {
     void (*wake)(void *ctx);
     void *wake_ctx;
     bool wanted;                // the last take found none
-    bool woken;                 // wake was called, and nothing was taken since
+    bool woken;                 // the driver reported one, and no take has asked for it yet
     bool refused;               // the driver did not give what it reported
     bool failed;
     bool closing;
@@ -81,7 +83,8 @@ static void unblock_thread(struct aml_frames *f)
     (void)write(f->wakeup[1], &(char){0}, 1);
 }
 
-// Look for the next picture while one is wanted, and wake the decoder.
+// Look for the next picture while one is wanted, and wake the decoder when one
+// may be there or the time is over.
 static MP_THREAD_VOID watch_device(void *arg)
 {
     struct aml_frames *f = arg;
@@ -90,24 +93,21 @@ static MP_THREAD_VOID watch_device(void *arg)
     mp_mutex_lock(&f->lock);
     while (!f->closing) {
         bool look = f->wanted && f->num_out < MAX_OUT;
-        bool pause = look && f->refused;
         struct pollfd fds[2] = {
             {.fd = f->wakeup[0], .events = POLLIN},
-            {.fd = look && !pause ? f->fd : -1, .events = POLLIN},
+            {.fd = look && !f->refused ? f->fd : -1, .events = POLLIN},
         };
         mp_mutex_unlock(&f->lock);
-        int num = poll(fds, 2, pause ? RETRY_MS : -1);
+        int num = poll(fds, 2, look ? RETRY_MS : -1);
         if (num > 0 && fds[0].revents)
             mp_flush_wakeup_pipe(f->wakeup[0]);
         mp_mutex_lock(&f->lock);
 
-        if (num == 0)
-            f->refused = false;
         // An error wakes too: the next take reports it.
         bool ready = num > 0 && fds[1].revents;
-        if (f->wanted && (ready || f->failed)) {
+        if (f->wanted && (ready || num == 0 || f->failed)) {
             f->wanted = false;
-            f->woken = true;
+            f->woken = ready;
             if (f->wake)
                 f->wake(f->wake_ctx);
         }
