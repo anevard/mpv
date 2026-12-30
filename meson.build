@@ -1005,6 +1005,9 @@ if features['amlogic']
                      'video/amlogic/aml_vfm.c',
                      'video/decode/vd_amlogic.c',
                      'video/out/vo_amlogic.c')
+    if features['alsa']
+        sources += files('audio/out/aml_sound.c')
+    endif
 endif
 
 caca_opt = get_option('caca').require(

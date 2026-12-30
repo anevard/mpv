@@ -54,6 +54,11 @@
 #include "internal.h"
 #include "audio/format.h"
 
+#if HAVE_AMLOGIC
+#include "aml_sound.h"
+#include "filters/f_decoder_wrapper.h"
+#endif
+
 struct ao_alsa_opts {
     char *mixer_device;
     char *mixer_name;
@@ -100,6 +105,9 @@ struct priv {
     struct ao_convert_fmt convert;
 
     struct ao_alsa_opts *opts;
+#if HAVE_AMLOGIC
+    struct aml_sound sound;
+#endif
 };
 
 #define CHECK_ALSA_ERROR(message) \
@@ -575,6 +583,14 @@ static int try_open_device(struct ao *ao, const char *device, int mode)
     struct priv *p = ao->priv;
     int err;
 
+#if HAVE_AMLOGIC
+    if (p->sound.device[0]) {
+        // The card's mixer says which format comes; the name takes no AES0.
+        MP_VERBOSE(ao, "opening device '%s' => '%s'\n", device, p->sound.device);
+        return snd_pcm_open(&p->alsa, p->sound.device, SND_PCM_STREAM_PLAYBACK, mode);
+    }
+#endif
+
     if (af_fmt_is_spdif(ao->format)) {
         void *tmp = talloc_new(NULL);
         char *params = talloc_asprintf(tmp,
@@ -631,6 +647,9 @@ static void uninit(struct ao *ao)
     }
 
 alsa_error:
+#if HAVE_AMLOGIC
+    aml_sound_unset(&p->sound, ao->log);
+#endif
     snd_config_update_free_global();
 }
 
@@ -641,12 +660,8 @@ static bool is_lost_by_pause(snd_pcm_t *pcm)
 {
     snd_pcm_info_t *info;
     snd_pcm_info_alloca(&info);
-    char *card = NULL;
-    bool lost = snd_pcm_info(pcm, info) >= 0 &&
-                snd_card_get_name(snd_pcm_info_get_card(info), &card) >= 0 &&
-                strcmp(card, "AML-AUGESOUND") == 0;
-    free(card);
-    return lost;
+    return snd_pcm_info(pcm, info) >= 0 &&
+           aml_sound_is_card(snd_pcm_info_get_card(info));
 }
 #endif
 
@@ -669,6 +684,12 @@ static int init_device(struct ao *ao, int mode)
     const char *device = "default";
     if (ao->device)
         device = ao->device;
+
+#if HAVE_AMLOGIC
+    if (mp_is_spdif_wanted(ao->global) &&
+        !aml_sound_set(&p->sound, ao->log, device, ao->format, ao->channels.num))
+        goto alsa_error;
+#endif
 
     err = try_open_device(ao, device, mode);
     CHECK_ALSA_ERROR("Playback open error");

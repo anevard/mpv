@@ -605,6 +605,16 @@ void mp_decoder_wrapper_set_container_fps(struct mp_decoder_wrapper *d, double f
     thread_unlock(p);
 }
 
+#if HAVE_AMLOGIC
+bool mp_is_spdif_wanted(struct mpv_global *global)
+{
+    struct dec_wrapper_opts *opts = mp_get_config_group(NULL, global, &dec_wrapper_conf);
+    bool wanted = opts->audio_spdif && opts->audio_spdif[0];
+    talloc_free(opts);
+    return wanted;
+}
+#endif
+
 void mp_decoder_wrapper_set_spdif_flag(struct mp_decoder_wrapper *d, bool spdif)
 {
     struct priv *p = d->f->priv;

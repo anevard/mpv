@@ -68,6 +68,10 @@ void mp_decoder_wrapper_set_play_dir(struct mp_decoder_wrapper *d, int dir);
 struct mp_decoder_list *video_decoder_list(void);
 struct mp_decoder_list *audio_decoder_list(void);
 
+// Is any codec named in --audio-spdif? Only built with the option amlogic.
+struct mpv_global;
+bool mp_is_spdif_wanted(struct mpv_global *global);
+
 // For precise seeking: if possible, try to drop frames up until the given PTS.
 // This is automatically unset if the target is reached, or on reset.
 void mp_decoder_wrapper_set_start_pts(struct mp_decoder_wrapper *d, double pts);
