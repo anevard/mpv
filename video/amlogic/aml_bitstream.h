@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <stdbool.h>
+
 #include "misc/bstr.h"
 
 struct demux_packet;
@@ -27,9 +29,12 @@ struct mp_log;
 // start code, without those the chip must not get.
 struct aml_bitstream;
 
+// With keep_dovi, the metadata of Dolby Vision (HEVC unit 62) stay in the film:
+// only for a chip that was told to use them. An enhancement layer never stays.
 // Return NULL if the format is not supported or the film's header is damaged.
 struct aml_bitstream *aml_bitstream_open(struct mp_log *log,
-                                         const struct mp_codec_params *codec);
+                                         const struct mp_codec_params *codec,
+                                         bool keep_dovi);
 
 // Return the packet as the chip takes it, valid until the next call. The packet
 // itself is not changed. The result is empty if nothing in the packet is for

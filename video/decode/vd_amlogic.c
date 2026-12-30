@@ -329,7 +329,7 @@ static struct mp_decoder *create(struct mp_filter *parent,
 
     aml_frames_new_run(p->frames, wake, f);
     p->vc1 = aml_vc1_create(f, codec);
-    p->bitstream = aml_bitstream_open(f->log, codec);
+    p->bitstream = aml_bitstream_open(f->log, codec, false);
     // Not only with the first packet: here mpv can still be told that the chip
     // does not take the film.
     if (!p->bitstream || !open_port(f)) {

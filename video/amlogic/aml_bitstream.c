@@ -34,6 +34,8 @@
 // make sure that it gets all of that one.
 #define STUFFING 4096
 
+#define HEVC_DOVI 62    // Dolby Vision's metadata
+
 // The lists of unit types end with 0.
 struct format {
     const char *codec;      // mpv's name
@@ -52,7 +54,8 @@ static const struct format formats[] = {
     {"hevc", "hevc_mp4toannexb", .shift = 1, .mask = 0x3f, .headers = {32, 33, 34},
      // 36 is the end of a sequence: where the parts of a Blu-ray film join, it
      // stops the chip for about a second. 62 and 63 are Dolby Vision's metadata
-     // and enhancement layer: without them the film plays as its HDR10 base.
+     // and enhancement layer: without them the film plays as its HDR10 base. 62
+     // stays with keep_dovi.
      .removed = {36, 62, 63}},
     {"vc1", "null", .mask = 0xff, .headers = {0x0f, 0x0e}, .picture = 0x0d,
      .keeps_last = true},
@@ -61,6 +64,7 @@ static const struct format formats[] = {
 struct aml_bitstream {
     struct mp_log *log;
     const struct format *format;
+    bool keep_dovi;
     AVBSFContext *filter;
     AVPacket *borrowed;     // mpv's packet in FFmpeg's form; owns nothing
     AVPacket *packet;       // what goes into the filter and comes out of it
@@ -142,7 +146,7 @@ static void add_units(struct aml_bitstream *b, bstr data)
     while (take_unit(b->format, &data, &unit, &type)) {
         bool removed = false;
         for (const uint8_t *t = b->format->removed; *t; t++)
-            removed |= type == *t;
+            removed |= type == *t && !(b->keep_dovi && type == HEVC_DOVI);
         if (!removed)
             bstr_xappend(b, &b->out, unit);
     }
@@ -176,7 +180,8 @@ static int open_filter(struct aml_bitstream *b, const struct mp_codec_params *co
 }
 
 struct aml_bitstream *aml_bitstream_open(struct mp_log *log,
-                                         const struct mp_codec_params *codec)
+                                         const struct mp_codec_params *codec,
+                                         bool keep_dovi)
 {
     const char *name = codec->codec ? codec->codec : "unknown";
     const struct format *format = NULL;
@@ -192,6 +197,7 @@ struct aml_bitstream *aml_bitstream_open(struct mp_log *log,
     struct aml_bitstream *b = talloc_zero(NULL, struct aml_bitstream);
     b->log = log;
     b->format = format;
+    b->keep_dovi = keep_dovi;
     b->first = true;
     b->borrowed = av_packet_alloc();
     b->packet = av_packet_alloc();
