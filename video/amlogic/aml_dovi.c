@@ -249,13 +249,12 @@ bool aml_dovi_commit_now(struct aml_dovi *dovi)
 
 void aml_dovi_end(struct aml_dovi *dovi)
 {
-    if (dovi->now.on) {
+    // The last film, too, may have been left before its first picture.
+    look_at_commits(dovi);
+    if (dovi->now.on)
         switch_off(dovi);
-        dovi->now = (struct aml_dovi_choice){0};
-        dovi->asked = false;
-        if (aml_dovi_commit_now(dovi))
-            aml_display_commit_again(dovi->display);
-    }
+    if (dovi->port_dolby && dovi->found[AML_DV_ENABLE] != 1)
+        aml_display_commit_at_close(dovi->display);
     // dv_mode cannot be put back: it reads as what the chip does now.
     static const enum aml_display_switch order[] = {
         AML_DV_LL_POLICY, AML_DV_POLICY, AML_HDR10PLUS, AML_DV_ENABLE,

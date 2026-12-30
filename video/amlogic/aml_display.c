@@ -109,6 +109,7 @@ struct aml_display {
     struct aml_display_buffer *shown;
     int64_t next_wait;                  // no wait for a refresh before this time
     bool mode_changed;
+    bool force_restore;                 // see aml_display_commit_at_close
     bool plane_failed;
 };
 
@@ -466,6 +467,11 @@ bool aml_display_commit_again(struct aml_display *d)
     return d->mode.hdisplay && commit_mode(d, &d->mode, d->caps.fractional, true);
 }
 
+void aml_display_commit_at_close(struct aml_display *d)
+{
+    d->mode_changed = d->force_restore = true;
+}
+
 bool aml_display_set_switch(struct aml_display *d, enum aml_display_switch which, int value)
 {
     enum property property = CRTC_SWITCHES + which;
@@ -595,6 +601,8 @@ static void restore(struct aml_display *d)
     if (ok && d->shown)
         add_found_plane(d, req);
     if (ok && d->mode_changed) {
+        if (d->force_restore && d->found_mode.hdisplay)
+            add(d, req, CONNECTOR_UPDATE, 1);
         add(d, req, CRTC_HDR_POLICY, d->found[CRTC_HDR_POLICY]);
         ok = add_mode(d, req, &d->found_mode, d->found[CONNECTOR_FRACTIONAL], &blob);
     }

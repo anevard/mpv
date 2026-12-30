@@ -76,6 +76,10 @@ bool aml_display_set_mode(struct aml_display *d, int index, bool fractional);
 // and depth again.
 bool aml_display_commit_again(struct aml_display *d);
 
+// Have that done by aml_display_close with the mode it puts back, also if that
+// is the one in use: the display loses its picture once, not twice.
+void aml_display_commit_at_close(struct aml_display *d);
+
 // Set one of them, and wait until it is done, so that they can follow each
 // other in the order that they need. Return false without a word if the driver
 // lacks it. aml_display_close does not put them back: aml_dovi does.

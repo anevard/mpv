@@ -74,6 +74,7 @@ bool aml_dovi_begin(struct aml_dovi *dovi, int profile, const struct aml_mode *m
 // once for a film at most, also if that fails.
 bool aml_dovi_commit_now(struct aml_dovi *dovi);
 
-// Switch Dolby Vision off if a film left it on, set the mode again if that
-// needs it, and put back what the driver had at aml_dovi_create.
+// Switch Dolby Vision off if a film left it on, and put back what the driver had
+// at aml_dovi_create. If the port still has its colour format, aml_display_close
+// corrects that with the mode it puts back.
 void aml_dovi_end(struct aml_dovi *dovi);
