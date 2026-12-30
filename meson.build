@@ -999,6 +999,7 @@ if features['amlogic']
                      'video/amlogic/aml_frames.c',
                      'video/amlogic/aml_mode.c',
                      'video/amlogic/aml_overlay.c',
+                     'video/amlogic/aml_signal.c',
                      'video/amlogic/aml_sysfs.c',
                      'video/amlogic/aml_times.c',
                      'video/amlogic/aml_vc1.c',

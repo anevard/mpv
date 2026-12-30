@@ -29,7 +29,7 @@ struct aml_sysfs *aml_sysfs_create(void *ta_parent, struct mp_log *log);
 // Return the value without its line end, or NULL if it cannot be read.
 char *aml_sysfs_get(void *ta_parent, const char *path);
 
-// Write a value. The value found before the first write to a path is
+// Write a value. The value found before the first change of a path is
 // remembered; a path that cannot be read, or reads as empty, is not written.
 bool aml_sysfs_set(struct aml_sysfs *s, const char *path, const char *value);
 

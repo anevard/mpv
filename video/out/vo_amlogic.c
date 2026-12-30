@@ -24,6 +24,7 @@
 #include "video/amlogic/aml_frames.h"
 #include "video/amlogic/aml_mode.h"
 #include "video/amlogic/aml_overlay.h"
+#include "video/amlogic/aml_signal.h"
 #include "video/amlogic/aml_sysfs.h"
 #include "video/mp_image.h"
 #include "vo.h"
@@ -40,6 +41,7 @@
 struct priv {
     struct aml_display *display;
     struct aml_sysfs *sysfs;
+    struct aml_signal *signal;
     struct aml_overlay *overlay;    // NULL if there was no memory for it
     struct aml aml;             // for the decoder
     struct mp_osd_res osd_res;
@@ -51,6 +53,7 @@ struct priv {
     bool mode_chosen;
     double initial_fps;         // option: the rate to assume before the first film, 0 for none
     bool deinterlace;           // option: films go through the driver's deinterlacer
+    bool force_sdr;             // option: SDR also for a display that takes HDR
 };
 
 // Without a mode for the film, it plays in the mode the display is in.
@@ -62,6 +65,7 @@ static void choose_mode(struct vo *vo, const struct mp_image *film)
 
     p->film_fps = film->nominal_fps;
     p->mode_chosen = true;
+    aml_signal_changed(p->signal);
     if (!aml_mode_choose(caps->modes, caps->num_modes, film->params.w, film->params.h,
                          film->nominal_fps, &choice))
     {
@@ -145,6 +149,7 @@ static int preinit(struct vo *vo)
         return -1;
     p->sysfs = aml_sysfs_create(vo, vo->log);
     aml_sysfs_set(p->sysfs, BLACKOUT_POLICY, "0");
+    p->signal = aml_signal_start(vo, vo->log, p->sysfs, p->force_sdr);
     p->overlay = aml_overlay_create(vo, vo->global, p->display);
     if (!p->overlay)
         MP_ERR(vo, "Films play without subtitles and messages.\n");
@@ -212,8 +217,10 @@ static void flip_page(struct vo *vo)
     if (p->redraw)
         return;
     // A picture shown before, or one from before a seek, is refused.
-    if (p->picture)
+    if (p->picture) {
         aml_frames_show(p->picture);
+        aml_signal_picture(p->signal);
+    }
     if (aml_display_wait_refresh(p->display, &time))
         p->refresh_time = mp_time_ns_from_clock(CLOCK_MONOTONIC, time);
 }
@@ -260,6 +267,7 @@ const struct vo_driver video_out_amlogic = {
     },
     .options = (const struct m_option[]) {
         {"deinterlace", OPT_BOOL(deinterlace)},
+        {"force-sdr", OPT_BOOL(force_sdr)},
         {"initial-fps", OPT_DOUBLE(initial_fps)},
         {0},
     },

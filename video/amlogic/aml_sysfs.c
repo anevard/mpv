@@ -91,19 +91,25 @@ bool aml_sysfs_set(struct aml_sysfs *s, const char *path, const char *value)
     for (int n = 0; n < s->num_saved; n++)
         known |= strcmp(s->saved[n].path, path) == 0;
 
-    if (!known) {
-        char *first = aml_sysfs_get(s, path);
-        // An empty value cannot be put back: a write of nothing changes nothing.
-        if (!first || !first[0]) {
-            MP_ERR(s, "%s %s, so it is left as it is.\n", path,
-                   first ? "reads as empty" : "cannot be read");
-            talloc_free(first);
-            return false;
-        }
-        struct saved_value saved = {talloc_strdup(s, path), first};
-        MP_TARRAY_APPEND(s, s->saved, s->num_saved, saved);
+    if (known)
+        return write_value(s, path, bstr0(value));
+
+    char *first = aml_sysfs_get(s, path);
+    // An empty value cannot be put back: a write of nothing changes nothing.
+    if (!first || !first[0]) {
+        MP_ERR(s, "%s %s, so it is left as it is.\n", path,
+               first ? "reads as empty" : "cannot be read");
+        talloc_free(first);
+        return false;
     }
-    return write_value(s, path, bstr0(value));
+    // What was never changed is not put back: that would only fail once more.
+    if (!write_value(s, path, bstr0(value))) {
+        talloc_free(first);
+        return false;
+    }
+    struct saved_value saved = {talloc_strdup(s, path), first};
+    MP_TARRAY_APPEND(s, s->saved, s->num_saved, saved);
+    return true;
 }
 
 // Some settings read as "1: enabled" or "1:full stretch" but are written as
