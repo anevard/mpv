@@ -31,6 +31,7 @@
 #include "video/amlogic/aml_feed.h"
 #include "video/amlogic/aml_frames.h"
 #include "video/amlogic/aml_times.h"
+#include "video/amlogic/aml_vc1.h"
 #include "video/mp_image.h"
 
 // The chip hangs if it has enough to do and gives no picture so many times in a
@@ -46,13 +47,16 @@ struct priv {
     const struct mp_codec_params *codec;
     struct aml_frames *frames;          // the output's
     enum aml_feed_path path;
+    struct aml_vc1 *vc1;                // NULL if the film is in another format
     struct aml_bitstream *bitstream;
     struct aml_feed *feed;              // NULL from a seek to the next picture
     struct aml_times times;             // of the pictures in the chip
     bstr picture;                       // waits for room in the chip, empty if none
     double picture_pts;
+    bool extra;                         // the chip may not give that picture out
     bool used;                          // something was written since the port was opened
     bool all_read;                      // the film's end has come in,
+    bool end_read;                      // and what has to follow its last picture,
     bool ended;                         // the chip knows it,
     bool done;                          // and it has gone out: nothing more before a reset
     bool any_out;                       // a picture has come out since the port was opened
@@ -94,19 +98,30 @@ static void finish(struct mp_filter *f)
 static struct demux_packet *read_packet(struct mp_filter *f)
 {
     struct priv *p = f->priv;
-    if (p->all_read)
-        return NULL;
-    struct mp_frame frame = mp_pin_out_read(f->ppins[0]);
-    if (frame.type == MP_FRAME_PACKET)
-        return frame.data;
-    if (frame.type == MP_FRAME_EOF) {
-        p->all_read = true;
-    } else if (frame.type) {
-        MP_ERR(f, "unexpected frame type\n");
-        mp_frame_unref(&frame);
-        mp_filter_internal_mark_failed(f);
+    p->extra = false;
+    while (1) {
+        struct demux_packet *packet = p->vc1 ? aml_vc1_next(p->vc1, &p->extra) : NULL;
+        if (packet || p->all_read)
+            return packet;
+
+        struct mp_frame frame = mp_pin_out_read(f->ppins[0]);
+        if (frame.type == MP_FRAME_PACKET) {
+            if (!p->vc1)
+                return frame.data;
+            aml_vc1_add(p->vc1, frame.data);
+        } else if (frame.type == MP_FRAME_EOF) {
+            p->all_read = true;
+            if (p->vc1)
+                aml_vc1_end(p->vc1);
+        } else {
+            if (frame.type) {
+                MP_ERR(f, "unexpected frame type\n");
+                mp_frame_unref(&frame);
+                mp_filter_internal_mark_failed(f);
+            }
+            return NULL;
+        }
     }
-    return NULL;
 }
 
 // Read packets until there is a picture to write. Return false if there is none:
@@ -116,15 +131,21 @@ static bool read_picture(struct mp_filter *f)
     struct priv *p = f->priv;
     while (!p->picture.len) {
         struct demux_packet *packet = read_packet(f);
-        if (!packet) {
-            p->ended = p->all_read;
-            if (p->ended && p->feed && !aml_feed_end(p->feed))
+        if (packet) {
+            p->picture = aml_bitstream_convert(p->bitstream, packet);
+            p->picture_pts = packet->pts;
+            demux_packet_pool_push(f->packet_pool, packet);
+        } else if (!p->all_read) {
+            return false;
+        } else if (!p->end_read) {
+            p->picture = aml_bitstream_end(p->bitstream);
+            p->end_read = p->extra = true;
+        } else {
+            p->ended = true;
+            if (p->feed && !aml_feed_end(p->feed))
                 finish(f);
             return false;
         }
-        p->picture = aml_bitstream_convert(p->bitstream, packet);
-        p->picture_pts = packet->pts;
-        demux_packet_pool_push(f->packet_pool, packet);
     }
     return true;
 }
@@ -145,7 +166,8 @@ static bool write_pictures(struct mp_filter *f)
         p->used = true;
         switch (aml_feed_write(p->feed, aml_times_us(p->picture_pts), p->picture)) {
         case AML_WRITTEN:
-            aml_times_add(&p->times, p->picture_pts);
+            if (!p->extra)
+                aml_times_add(&p->times, p->picture_pts);
             p->picture = (bstr){0};
             break;
         case AML_WRITE_LATER:
@@ -168,6 +190,11 @@ static void put_out(struct mp_filter *f, struct aml_frame *frame)
 {
     struct priv *p = f->priv;
     double pts = aml_times_take(&p->times, frame->pts);
+    if (p->vc1 && aml_vc1_is_late(p->vc1, pts)) {
+        aml_frames_drop(frame);
+        mp_filter_internal_mark_progress(f);
+        return;
+    }
     int w = frame->w, h = frame->h;
     if (w < 1 || h < 1 || w > MAX_SIDE || h > MAX_SIDE) {
         if (!p->size_warned)
@@ -251,10 +278,11 @@ static void reset(struct mp_filter *f)
         aml_feed_close(p->feed);
         p->feed = NULL;
     }
+    aml_vc1_reset(p->vc1);
     aml_bitstream_reset(p->bitstream);
     aml_times_reset(&p->times);
     p->picture = (bstr){0};
-    p->used = p->all_read = p->ended = p->done = p->any_out = false;
+    p->used = p->all_read = p->end_read = p->ended = p->done = p->any_out = false;
     p->empty_takes = 0;
 }
 
@@ -263,6 +291,7 @@ static void destroy(struct mp_filter *f)
     struct priv *p = f->priv;
     aml_frames_new_run(p->frames, NULL, NULL);
     aml_feed_close(p->feed);
+    aml_vc1_reset(p->vc1);
     aml_bitstream_close(p->bitstream);
 }
 
@@ -299,6 +328,7 @@ static struct mp_decoder *create(struct mp_filter *parent,
     p->public.f = f;
 
     aml_frames_new_run(p->frames, wake, f);
+    p->vc1 = aml_vc1_create(f, codec);
     p->bitstream = aml_bitstream_open(f->log, codec);
     // Not only with the first packet: here mpv can still be told that the chip
     // does not take the film.
