@@ -106,14 +106,15 @@ bool aml_sysfs_set(struct aml_sysfs *s, const char *path, const char *value)
     return write_value(s, path, bstr0(value));
 }
 
-// Some settings read as "1: enabled" but are written as "1".
+// Some settings read as "1: enabled" or "1:full stretch" but are written as
+// "1". The whole display reads as "0 0 -1 -1" but is written as "0 0 0 0".
 static bstr writable_form(const char *text)
 {
     bstr all = bstr0(text);
     int digits = bstrspn(all, "0123456789");
-    if (digits && bstr_startswith0(bstr_cut(all, digits), ": "))
+    if (digits && bstr_startswith0(bstr_cut(all, digits), ":"))
         return bstr_splice(all, 0, digits);
-    return all;
+    return bstr_equals0(all, "0 0 -1 -1") ? bstr0("0 0 0 0") : all;
 }
 
 void aml_sysfs_restore_all(struct aml_sysfs *s)

@@ -16,6 +16,7 @@
  */
 
 #include "common/msg.h"
+#include "mpv_talloc.h"
 #include "options/m_option.h"
 #include "osdep/timer.h"
 #include "video/amlogic/aml.h"
@@ -31,6 +32,10 @@
 // driver keeps the last one until the next decoder has a picture.
 #define BLACKOUT_POLICY "/sys/class/video/blackout_policy"
 #define DISABLE_VIDEO "/sys/class/video/disable_video"
+// The part of the display that shows the film: left, top, right, bottom.
+#define AXIS "/sys/class/video/axis"
+// 1: a film fills that part, whatever its shape.
+#define SCREEN_MODE "/sys/class/video/screen_mode"
 
 struct priv {
     struct aml_display *display;
@@ -38,6 +43,7 @@ struct priv {
     struct aml_overlay *overlay;    // NULL if there was no memory for it
     struct aml aml;             // for the decoder
     struct mp_osd_res osd_res;
+    struct mp_rect film_rect;   // where the film goes, on the overlay
     struct aml_frame *picture;  // of the frame drawn last, NULL if it has none
     bool redraw;                // that frame is only drawn once more
     int64_t refresh_time;       // when the chip took the picture, 0 if unknown
@@ -64,6 +70,30 @@ static void choose_mode(struct vo *vo, const struct mp_image *film)
     }
     if (aml_display_set_mode(p->display, choice.index, choice.fractional))
         vo_event(vo, VO_EVENT_WIN_STATE);
+}
+
+static int scale(int pos, int from, int to)
+{
+    return (pos * to + from / 2) / from;
+}
+
+// The overlay covers the whole display in every mode, but the driver counts in
+// the mode's own pixels. So this has to come after each change of the mode.
+static void place_film(struct vo *vo)
+{
+    struct priv *p = vo->priv;
+    const struct aml_display_caps *caps = aml_display_caps(p->display);
+    if (caps->current < 0)
+        return;
+    const struct aml_mode *mode = &caps->modes[caps->current];
+    char *axis = talloc_asprintf(NULL, "%d %d %d %d",
+        scale(p->film_rect.x0, AML_OVERLAY_W, mode->w),
+        scale(p->film_rect.y0, AML_OVERLAY_H, mode->h),
+        scale(p->film_rect.x1, AML_OVERLAY_W, mode->w) - 1,
+        scale(p->film_rect.y1, AML_OVERLAY_H, mode->h) - 1);
+    aml_sysfs_set(p->sysfs, SCREEN_MODE, "1");
+    aml_sysfs_set(p->sysfs, AXIS, axis);
+    talloc_free(axis);
 }
 
 // The decoder finds p->aml in mpv's list of devices. If the device cannot be
@@ -137,10 +167,12 @@ static int reconfig2(struct vo *vo, struct mp_image *img)
         choose_mode(vo, &(struct mp_image){.nominal_fps = p->initial_fps});
     }
 
-    struct mp_rect src, dst;
+    struct mp_rect src;
     vo->dwidth = AML_OVERLAY_W;
     vo->dheight = AML_OVERLAY_H;
-    vo_get_src_dst_rects(vo, &src, &dst, &p->osd_res);
+    vo_get_src_dst_rects(vo, &src, &p->film_rect, &p->osd_res);
+    if (!img->params.force_window)
+        place_film(vo);
     return 0;
 }
 
@@ -159,8 +191,10 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
 {
     struct priv *p = vo->priv;
     // There is no reconfig2 if the next film differs only in its rate.
-    if (frame->current && frame->current->nominal_fps != p->film_fps)
+    if (frame->current && frame->current->nominal_fps != p->film_fps) {
         choose_mode(vo, frame->current);
+        place_film(vo);
+    }
     draw_overlay(vo, frame->current ? frame->current->pts : 0);
     p->picture = frame->current ? (void *)frame->current->planes[3] : NULL;
     p->redraw = frame->redraw;
