@@ -37,6 +37,11 @@ struct aml_bitstream *aml_bitstream_open(struct mp_log *log,
 // The first result after open or reset has the film's parameter sets in it.
 bstr aml_bitstream_convert(struct aml_bitstream *b, struct demux_packet *packet);
 
+// Return what the chip needs after the film's last picture to give out all of
+// them, valid until the next call. It is empty for most formats, and if there
+// was no picture. The chip shows nothing of it.
+bstr aml_bitstream_end(struct aml_bitstream *b);
+
 // Call it after a seek: the next packet does not follow the last one.
 void aml_bitstream_reset(struct aml_bitstream *b);
 

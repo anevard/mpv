@@ -30,6 +30,10 @@
 // Larger than any picture of these formats, so a larger packet is damaged.
 #define MAX_PACKET (64 << 20)
 
+// The chip reads some data ahead: so many bytes behind a film's last picture
+// make sure that it gets all of that one.
+#define STUFFING 4096
+
 // The lists of unit types end with 0.
 struct format {
     const char *codec;      // mpv's name
@@ -38,6 +42,8 @@ struct format {
     uint8_t mask;
     uint8_t headers[4];     // the parameter sets, needed before the first picture
     uint8_t removed[4];     // what the chip must not get
+    uint8_t picture;        // the type of a picture that can come without its start code
+    bool keeps_last;        // the chip gives the last picture out only when another follows
 };
 
 static const struct format formats[] = {
@@ -48,6 +54,8 @@ static const struct format formats[] = {
      // stops the chip for about a second. 62 and 63 are Dolby Vision's metadata
      // and enhancement layer: without them the film plays as its HDR10 base.
      .removed = {36, 62, 63}},
+    {"vc1", "null", .mask = 0xff, .headers = {0x0f, 0x0e}, .picture = 0x0d,
+     .keeps_last = true},
 };
 
 struct aml_bitstream {
@@ -57,6 +65,7 @@ struct aml_bitstream {
     AVPacket *borrowed;     // mpv's packet in FFmpeg's form; owns nothing
     AVPacket *packet;       // what goes into the filter and comes out of it
     bstr out;
+    bstr key;               // the last result that begins with the headers, if keeps_last
     bool first;             // nothing was given out since open or reset
     bool damage_seen;
 };
@@ -109,6 +118,21 @@ static bool has_headers(const struct format *format, bstr data)
         all &= type == *wanted;
     }
     return all;
+}
+
+static bool begins_with_headers(const struct format *format, bstr data)
+{
+    bstr unit;
+    int type;
+    return take_unit(format, &data, &unit, &type) && type == format->headers[0];
+}
+
+static bool begins_with_start_code(bstr data)
+{
+    size_t zeros = 0;
+    while (zeros < data.len && !data.start[zeros])
+        zeros++;
+    return zeros >= 2 && zeros < data.len && data.start[zeros] == 1;
 }
 
 static void add_units(struct aml_bitstream *b, bstr data)
@@ -190,7 +214,8 @@ bstr aml_bitstream_convert(struct aml_bitstream *b, struct demux_packet *packet)
     bstr data = {packet->buffer, packet->len};
     if (data.len <= MAX_PACKET)
         data = put_start_codes(b, packet);
-    if (data.len > MAX_PACKET || find_unit(data, 0) == data.len) {
+    bool bare = b->format->picture && data.len && !begins_with_start_code(data);
+    if (data.len > MAX_PACKET || (!bare && find_unit(data, 0) == data.len)) {
         MP_MSG(b, b->damage_seen ? MSGL_V : MSGL_WARN, "A damaged packet is left out.\n");
         b->damage_seen = true;
         return b->out;
@@ -201,11 +226,31 @@ bstr aml_bitstream_convert(struct aml_bitstream *b, struct demux_packet *packet)
         add_units(b, (bstr){params->extradata, params->extradata_size});
     }
     size_t headers = b->out.len;
-    add_units(b, data);
+    if (bare) {
+        bstr_xappend(b, &b->out, (bstr){(uint8_t[]){0, 0, 1, b->format->picture}, 4});
+        bstr_xappend(b, &b->out, data);
+    } else {
+        add_units(b, data);
+    }
     if (b->out.len == headers) {
         b->out.len = 0;
     } else {
         b->first = false;
+    }
+    if (b->format->keeps_last && begins_with_headers(b->format, b->out)) {
+        b->key.len = 0;
+        bstr_xappend(b, &b->key, b->out);
+    }
+    return b->out;
+}
+
+bstr aml_bitstream_end(struct aml_bitstream *b)
+{
+    static const uint8_t stuffing[STUFFING];
+    b->out.len = 0;
+    if (b->key.len) {
+        bstr_xappend(b, &b->out, b->key);
+        bstr_xappend(b, &b->out, (bstr){(uint8_t *)stuffing, STUFFING});
     }
     return b->out;
 }
@@ -214,6 +259,7 @@ void aml_bitstream_reset(struct aml_bitstream *b)
 {
     av_bsf_flush(b->filter);
     b->first = true;
+    b->key.len = 0;
 }
 
 void aml_bitstream_close(struct aml_bitstream *b)
