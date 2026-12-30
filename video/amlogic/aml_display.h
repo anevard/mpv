@@ -33,7 +33,25 @@ struct aml_display_caps {
     bool on;
     int current;        // index of the mode in use, -1 if off or not in the list
     bool fractional;    // it runs at 1000/1001 of its rate
-    bool hdr10, hlg, dolby_vision;
+    int mode_commits;   // so often the mode was set since the display was opened
+    bool hdr10, hlg;
+    // Dolby Vision, in the two ways this driver sends it: the display does the
+    // work (TV-led) or the chip does (player-led). And if either may be 2160p60.
+    bool dv_tv_led, dv_player_led, dv_2160p60;
+    bool dv_switches;   // the driver has every one of enum aml_display_switch
+};
+
+// Settings of the chip's Dolby Vision that the driver has as properties of the
+// display's output. They count at once, without a mode change.
+enum aml_display_switch {
+    AML_DV_ENABLE,      // 1: films go through Dolby Vision's part of the chip
+    AML_DV_LL_POLICY,   // 0: TV-led, 1: player-led
+    AML_DV_POLICY,      // 1: the driver chooses what to send, 2: it sends dv_mode
+    AML_DV_MODE,        // noted only while dv_policy is 2
+    AML_HDR10PLUS,      // 1: the driver may send HDR10+
+    AML_DV_STATUS,      // read only: 0 once that part of the chip is at rest
+    AML_DV_VIDEO_ON,    // read only: 1 while a picture goes through it
+    AML_NUM_SWITCHES
 };
 
 // A picture for the graphics plane: premultiplied BGRA, black and transparent
@@ -57,6 +75,14 @@ bool aml_display_set_mode(struct aml_display *d, int index, bool fractional);
 // Set the mode in use once more, so that the driver chooses the colour format
 // and depth again.
 bool aml_display_commit_again(struct aml_display *d);
+
+// Set one of them, and wait until it is done, so that they can follow each
+// other in the order that they need. Return false without a word if the driver
+// lacks it. aml_display_close does not put them back: aml_dovi does.
+bool aml_display_set_switch(struct aml_display *d, enum aml_display_switch which, int value);
+
+// Its value in the driver now, -1 if there is none.
+int aml_display_get_switch(struct aml_display *d, enum aml_display_switch which);
 
 // Wait for the next refresh and give its time (CLOCK_MONOTONIC, ns). Return
 // false if the display is off, or if no refresh came within 3 s. After such a

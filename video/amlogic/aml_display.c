@@ -41,19 +41,30 @@
 #define HDR_CAP_PQ  (1 << 3)
 #define HDR_CAP_HLG (1 << 4)
 
+// Bits of its dv_cap property. Player-led is what the driver sends in 4:2:2.
+#define DV_CAP_2160P60    (1 << 2)
+#define DV_CAP_TV_LED     (1 << 3)
+#define DV_CAP_PLAYER_LED (1 << 5)
+
 enum object { CONNECTOR, CRTC, PLANE, NUM_OBJECTS };
 
 enum property {
     CONNECTOR_CRTC, CONNECTOR_FRACTIONAL, CONNECTOR_UPDATE,
     CONNECTOR_HDR_CAP, CONNECTOR_DV_CAP,
-    CRTC_MODE, CRTC_ACTIVE,
+    CRTC_MODE, CRTC_ACTIVE, CRTC_HDR_POLICY,
+    CRTC_SWITCHES,      // those of enum aml_display_switch, in its order
     // The plane's properties that are put back start here.
-    PLANE_FB, PLANE_CRTC, PLANE_SRC_X, PLANE_SRC_Y, PLANE_SRC_W, PLANE_SRC_H,
+    PLANE_FB = CRTC_SWITCHES + AML_NUM_SWITCHES,
+    PLANE_CRTC, PLANE_SRC_X, PLANE_SRC_Y, PLANE_SRC_W, PLANE_SRC_H,
     PLANE_X, PLANE_Y, PLANE_W, PLANE_H, PLANE_BLEND,
     NUM_PROPERTIES
 };
 
-static const struct { enum object object; const char *name; } property_names[] = {
+static const struct {
+    enum object object;
+    const char *name;
+    bool optional;      // films play without it
+} property_names[] = {
     [CONNECTOR_CRTC]        = {CONNECTOR, "CRTC_ID"},
     [CONNECTOR_FRACTIONAL]  = {CONNECTOR, "FRAC_RATE_POLICY"},
     [CONNECTOR_UPDATE]      = {CONNECTOR, "UPDATE"},
@@ -61,6 +72,14 @@ static const struct { enum object object; const char *name; } property_names[] =
     [CONNECTOR_DV_CAP]      = {CONNECTOR, "dv_cap"},
     [CRTC_MODE]             = {CRTC, "MODE_ID"},
     [CRTC_ACTIVE]           = {CRTC, "ACTIVE"},
+    [CRTC_HDR_POLICY]       = {CRTC, "meson.crtc.hdr_policy", true},
+    [CRTC_SWITCHES + AML_DV_ENABLE]     = {CRTC, "dv_enable", true},
+    [CRTC_SWITCHES + AML_DV_LL_POLICY]  = {CRTC, "dv_ll_policy", true},
+    [CRTC_SWITCHES + AML_DV_POLICY]     = {CRTC, "dv_policy", true},
+    [CRTC_SWITCHES + AML_DV_MODE]       = {CRTC, "dv_mode", true},
+    [CRTC_SWITCHES + AML_HDR10PLUS]     = {CRTC, "enable_hdr10plus", true},
+    [CRTC_SWITCHES + AML_DV_STATUS]     = {CRTC, "dv_status", true},
+    [CRTC_SWITCHES + AML_DV_VIDEO_ON]   = {CRTC, "dv_video_on", true},
     [PLANE_FB]              = {PLANE, "FB_ID"},
     [PLANE_CRTC]            = {PLANE, "CRTC_ID"},
     [PLANE_SRC_X]           = {PLANE, "SRC_X"},
@@ -289,7 +308,7 @@ static bool find_objects(struct aml_display *d)
     read_properties(d, CRTC);
     read_properties(d, PLANE);
     for (int n = 0; n < NUM_PROPERTIES; n++) {
-        if (!d->properties[n]) {
+        if (!d->properties[n] && !property_names[n].optional) {
             MP_ERR(d, "The display driver has no property '%s'.\n", property_names[n].name);
             return false;
         }
@@ -319,11 +338,20 @@ struct aml_display *aml_display_open(void *ta_parent, struct mp_log *log)
 
     d->caps.hdr10 = d->found[CONNECTOR_HDR_CAP] & HDR_CAP_PQ;
     d->caps.hlg = d->found[CONNECTOR_HDR_CAP] & HDR_CAP_HLG;
-    d->caps.dolby_vision = d->found[CONNECTOR_DV_CAP];
-    MP_VERBOSE(d, "Display: %d modes, now %s%s; accepts%s%s%s SDR\n",
+    uint64_t dv = d->found[CONNECTOR_DV_CAP];
+    d->caps.dv_tv_led = dv & DV_CAP_TV_LED;
+    d->caps.dv_player_led = dv & DV_CAP_PLAYER_LED;
+    d->caps.dv_2160p60 = dv & DV_CAP_2160P60;
+    d->caps.dv_switches = true;
+    for (int n = 0; n < AML_NUM_SWITCHES; n++)
+        d->caps.dv_switches &= !!d->properties[CRTC_SWITCHES + n];
+    MP_VERBOSE(d, "Display: %d modes, now %s%s; accepts%s%s%s%s%s SDR\n",
                d->caps.num_modes, d->mode.hdisplay ? d->mode.name : "off",
                d->caps.fractional ? " (1000/1001)" : "", d->caps.hdr10 ? " HDR10," : "",
-               d->caps.hlg ? " HLG," : "", d->caps.dolby_vision ? " Dolby Vision," : "");
+               d->caps.hlg ? " HLG," : "",
+               d->caps.dv_tv_led ? " Dolby Vision (TV-led)," : "",
+               d->caps.dv_player_led ? " Dolby Vision (player-led)," : "",
+               d->caps.dv_2160p60 ? " Dolby Vision in 2160p60," : "");
     return d;
 
 error:
@@ -336,9 +364,12 @@ const struct aml_display_caps *aml_display_caps(struct aml_display *d)
     return &d->caps;
 }
 
+// A property that the driver lacks is left out; only an optional one can be.
 static void add(struct aml_display *d, drmModeAtomicReq *req, enum property property,
                 uint64_t value)
 {
+    if (!d->properties[property])
+        return;
     drmModeAtomicAddProperty(req, d->objects[property_names[property].object],
                              d->properties[property], value);
 }
@@ -394,6 +425,9 @@ static bool commit_mode(struct aml_display *d, const drmModeModeInfo *mode, bool
         // The driver takes any value of this property as a yes.
         if (force)
             add(d, req, CONNECTOR_UPDATE, 1);
+        // With each mode the driver writes this one's value over its settings
+        // hdr_policy and, while Dolby Vision is on, dv_policy. 1: as the film is.
+        add(d, req, CRTC_HDR_POLICY, 1);
         if (d->shown)
             add_plane(d, req, d->shown, mode);
         ok = drmModeAtomicCommit(d->fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL) == 0;
@@ -401,6 +435,7 @@ static bool commit_mode(struct aml_display *d, const drmModeModeInfo *mode, bool
     if (ok) {
         d->mode = *mode;
         d->mode_changed = true;
+        d->caps.mode_commits++;
         d->caps.on = true;
         d->caps.fractional = fractional;
         MP_INFO(d, "Display mode %s%s\n", mode->name, fractional ? " (1000/1001)" : "");
@@ -429,6 +464,43 @@ bool aml_display_set_mode(struct aml_display *d, int index, bool fractional)
 bool aml_display_commit_again(struct aml_display *d)
 {
     return d->mode.hdisplay && commit_mode(d, &d->mode, d->caps.fractional, true);
+}
+
+bool aml_display_set_switch(struct aml_display *d, enum aml_display_switch which, int value)
+{
+    enum property property = CRTC_SWITCHES + which;
+    if (!d->properties[property])
+        return false;
+    drmModeAtomicReq *req = drmModeAtomicAlloc();
+    bool ok = req;
+    if (ok) {
+        add(d, req, property, value);
+        ok = drmModeAtomicCommit(d->fd, req, 0, NULL) == 0;
+    }
+    if (ok) {
+        MP_VERBOSE(d, "%s = %d\n", property_names[property].name, value);
+    } else {
+        MP_ERR(d, "Cannot set %s to %d: %s\n", property_names[property].name, value,
+               mp_strerror(errno));
+    }
+    drmModeAtomicFree(req);
+    return ok;
+}
+
+int aml_display_get_switch(struct aml_display *d, enum aml_display_switch which)
+{
+    uint32_t property = d->properties[CRTC_SWITCHES + which];
+    if (!property)
+        return -1;
+    int value = -1;
+    drmModeObjectProperties *list =
+        drmModeObjectGetProperties(d->fd, d->objects[CRTC], DRM_MODE_OBJECT_CRTC);
+    for (int n = 0; list && n < list->count_props; n++) {
+        if (list->props[n] == property)
+            value = list->prop_values[n];
+    }
+    drmModeFreeObjectProperties(list);
+    return value;
 }
 
 bool aml_display_wait_refresh(struct aml_display *d, int64_t *time)
@@ -522,8 +594,10 @@ static void restore(struct aml_display *d)
     bool ok = req;
     if (ok && d->shown)
         add_found_plane(d, req);
-    if (ok && d->mode_changed)
+    if (ok && d->mode_changed) {
+        add(d, req, CRTC_HDR_POLICY, d->found[CRTC_HDR_POLICY]);
         ok = add_mode(d, req, &d->found_mode, d->found[CONNECTOR_FRACTIONAL], &blob);
+    }
     uint32_t flags = d->mode_changed ? DRM_MODE_ATOMIC_ALLOW_MODESET : 0;
     if (ok && drmModeAtomicCommit(d->fd, req, flags, NULL) == 0) {
         MP_VERBOSE(d, "The display is as it was: %s\n",
