@@ -198,6 +198,7 @@ struct vo_internal {
     int64_t presentation_delay;     // display time minus pts of the last timed frame, INT64_MIN if none
     int64_t vsync_grid;             // a recent vsync of the display, steadied against the feedback's jitter
     int grid_misses;                // display times in a row that were not on the grid
+    bool grid_lost;                 // the refresh rate changed and ended the grid, no frame since
 
     // Timed frames on the vsync grid, see render_frame().
     int64_t last_due;               // vsync the last presented timed frame was due on, 0 if none
@@ -640,6 +641,7 @@ static void update_display_fps(struct vo *vo)
     if (in->display_fps != display_fps) {
         in->nominal_vsync_interval =  display_fps > 0 ? 1e9 / display_fps : 0;
         in->vsync_interval = MPMAX(in->nominal_vsync_interval, 1);
+        in->grid_lost |= in->vsync_grid != 0;
         in->vsync_grid = 0;
         in->shown_at_once = 0;
         in->display_fps = display_fps;
@@ -1251,13 +1253,15 @@ static bool render_frame(struct vo *vo)
     // refresh rate. Frames elsewhere between the vsyncs leave the edge alone,
     // at 24 fps on 60 Hz every second frame is half a vsync from the others.
     // A grid that was not updated for a second, as after a pause, does not say
-    // where the vsyncs are. The one nearest to the pts is then the first after
-    // the point half a vsync before it, so a frame that follows another is
-    // presented there. Presented at its pts it would be shown on the vsync
-    // after it, and half of the time that is the one the next frame is due on.
+    // where the vsyncs are, nor does one from before the refresh rate changed.
+    // The one nearest to the pts is then the first after the point half a
+    // vsync before it, so a frame that follows another is presented there.
+    // Presented at its pts it would be shown on the vsync after it, and half
+    // of the time that is the one the next frame is due on.
     int64_t due = 0;
-    bool timed = !frame->display_synced && !follows && duration >= 0 && in->vsync_grid;
-    bool old_grid = timed && now - in->vsync_grid >= MP_TIME_S_TO_NS(1);
+    bool timed = !frame->display_synced && !follows && duration >= 0 &&
+                 (in->vsync_grid || in->grid_lost);
+    bool old_grid = timed && (in->grid_lost || now - in->vsync_grid >= MP_TIME_S_TO_NS(1));
     bool resumed = old_grid && in->hasframe_rendered;
     if (resumed) {
         in->round_edge = 0.5;
@@ -1342,6 +1346,7 @@ static bool render_frame(struct vo *vo)
     } else {
         in->rendering = true;
         in->hasframe_rendered = true;
+        in->grid_lost = false;
         int64_t prev_drop_count = vo->in->drop_count;
         // Read it before unlocking, in case the frame gets freed by the VO (VO_CAP_FRAMEOWNER).
         bool display_synced = frame->display_synced;
