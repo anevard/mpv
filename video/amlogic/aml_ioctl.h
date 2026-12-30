@@ -24,6 +24,12 @@ enum aml_vformat {
     AML_VFORMAT_AV1     = 16,
 };
 
+// Kinds of a codec, for struct aml_sysinfo.
+enum aml_dec_format {
+    AML_DEC_FORMAT_UNKNOWN  = 0,
+    AML_DEC_FORMAT_WVC1     = 11,   // VC-1, advanced profile
+};
+
 // Where decoded pictures go, for AML_SET_FRAME_BASE_PATH.
 enum aml_frame_path {
     AML_PATH_AMLVIDEO_AMVIDEO   = 1,    // through /dev/video10, deinterlaced
@@ -89,7 +95,7 @@ struct aml_parm_ex {
 
 // Size and rate of the video, for AML_IOC_SYSINFO.
 struct aml_sysinfo {
-    unsigned int format;
+    unsigned int format;        // enum aml_dec_format
     unsigned int width;
     unsigned int height;
     unsigned int rate;          // duration of a picture, in 1/96000 s

@@ -37,7 +37,7 @@ enum aml_feed_path {
 };
 
 struct aml_feed_params {
-    const char *codec;          // mpv's name: mpeg2video, h264 or hevc
+    const char *codec;          // mpv's name: mpeg2video, h264, hevc or vc1
     int w, h;
     double fps;                 // whole pictures, not fields; 0 if unknown
     enum aml_feed_path path;

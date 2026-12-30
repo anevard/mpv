@@ -24,6 +24,7 @@
 
 #include "aml_feed.h"
 #include "aml_ioctl.h"
+#include "aml_vfm.h"
 #include "common/common.h"
 #include "common/msg.h"
 #include "mpv_talloc.h"
@@ -41,17 +42,24 @@ struct codec {
     const char *device;
     enum aml_vformat vformat;
     uintptr_t param;        // 1: the times come from AML_SET_TSTAMP_US64
+    enum aml_dec_format format;
+    bool old;               // the port refuses AML_SET_FRAME_BASE_PATH
 };
 
+// The driver decodes VC-1 only from a stream: it finds the pictures in it by
+// their start codes, and their times by the place where each was written.
 static const struct codec codecs[] = {
     {"mpeg2video", "/dev/amstream_vframe",     AML_VFORMAT_MPEG12, 0},
     {"h264",       "/dev/amstream_vframe",     AML_VFORMAT_H264,   1},
     {"hevc",       "/dev/amstream_hevc_frame", AML_VFORMAT_HEVC,   1},
+    {"vc1",        "/dev/amstream_vbuf",       AML_VFORMAT_VC1,    0,
+     AML_DEC_FORMAT_WVC1, .old = true},
 };
 
 struct aml_feed {
     struct mp_log *log;
     int fd;
+    struct aml_vfm *vfm;    // the way of the decoded pictures, if the port has none
     bool time_given;        // the driver has the time of the picture being written
     size_t taken;           // and this many bytes of it
     int empty_tries;        // in a row: nothing was taken though the port is empty
@@ -109,11 +117,23 @@ static unsigned int picture_duration(double fps)
     return lrint(96000 / (known ? fps : 30000 / 1001.0));
 }
 
+static bool set_path(struct aml_feed *f, const struct codec *codec, enum aml_feed_path path)
+{
+    if (!codec->old) {
+        return set(f, AML_SET_FRAME_BASE_PATH, driver_path(path),
+                   "set the way of the decoded pictures");
+    }
+    f->vfm = aml_vfm_set(f->log, path == AML_FEED_DEINTERLACE ?
+                         "amlvideo deinterlace amvideo" : "amlvideo amvideo");
+    return f->vfm;
+}
+
 // The driver only stores what comes before AML_PORT_INIT.
 static bool start_decoder(struct aml_feed *f, const struct codec *codec,
                           const struct aml_feed_params *params)
 {
     struct aml_sysinfo info = {
+        .format = codec->format,
         .width = params->w,
         .height = params->h,
         .rate = picture_duration(params->fps),
@@ -121,8 +141,7 @@ static bool start_decoder(struct aml_feed *f, const struct codec *codec,
     };
     return set(f, AML_SET_VFORMAT, codec->vformat, "set the decoder's codec") &&
            call_driver(f, AML_IOC_SYSINFO, &info, "set the decoder's picture size") &&
-           set(f, AML_SET_FRAME_BASE_PATH, driver_path(params->path),
-               "set the way of the decoded pictures") &&
+           set_path(f, codec, params->path) &&
            set(f, AML_PORT_INIT, 0, "start the decoder");
 }
 
@@ -235,5 +254,6 @@ void aml_feed_close(struct aml_feed *f)
     if (!f)
         return;
     close(f->fd);
+    aml_vfm_restore(f->vfm);
     talloc_free(f);
 }
