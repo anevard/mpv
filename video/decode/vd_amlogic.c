@@ -52,8 +52,9 @@ struct priv {
     bstr picture;                       // waits for room in the chip, empty if none
     double picture_pts;
     bool used;                          // something was written since the port was opened
-    bool ended;                         // the film's end has come in
-    bool done;                          // and gone out: nothing more before a reset
+    bool all_read;                      // the film's end has come in,
+    bool ended;                         // the chip knows it,
+    bool done;                          // and it has gone out: nothing more before a reset
     bool any_out;                       // a picture has come out since the port was opened
     int empty_takes;                    // in a row, while the chip had enough to do
     bool size_warned;
@@ -88,28 +89,39 @@ static void finish(struct mp_filter *f)
     mp_pin_in_write(f->ppins[1], MP_EOF_FRAME);
 }
 
+// Return the film's next packet, or NULL if it is still to come, or if the film
+// is over: then p->all_read.
+static struct demux_packet *read_packet(struct mp_filter *f)
+{
+    struct priv *p = f->priv;
+    if (p->all_read)
+        return NULL;
+    struct mp_frame frame = mp_pin_out_read(f->ppins[0]);
+    if (frame.type == MP_FRAME_PACKET)
+        return frame.data;
+    if (frame.type == MP_FRAME_EOF) {
+        p->all_read = true;
+    } else if (frame.type) {
+        MP_ERR(f, "unexpected frame type\n");
+        mp_frame_unref(&frame);
+        mp_filter_internal_mark_failed(f);
+    }
+    return NULL;
+}
+
 // Read packets until there is a picture to write. Return false if there is none:
 // the next packet is still to come, or the film has ended.
 static bool read_picture(struct mp_filter *f)
 {
     struct priv *p = f->priv;
     while (!p->picture.len) {
-        struct mp_frame frame = mp_pin_out_read(f->ppins[0]);
-        if (frame.type == MP_FRAME_EOF) {
-            p->ended = true;
-            if (p->feed && !aml_feed_end(p->feed))
+        struct demux_packet *packet = read_packet(f);
+        if (!packet) {
+            p->ended = p->all_read;
+            if (p->ended && p->feed && !aml_feed_end(p->feed))
                 finish(f);
             return false;
         }
-        if (frame.type != MP_FRAME_PACKET) {
-            if (frame.type) {
-                MP_ERR(f, "unexpected frame type\n");
-                mp_frame_unref(&frame);
-                mp_filter_internal_mark_failed(f);
-            }
-            return false;
-        }
-        struct demux_packet *packet = frame.data;
         p->picture = aml_bitstream_convert(p->bitstream, packet);
         p->picture_pts = packet->pts;
         demux_packet_pool_push(f->packet_pool, packet);
@@ -242,7 +254,7 @@ static void reset(struct mp_filter *f)
     aml_bitstream_reset(p->bitstream);
     aml_times_reset(&p->times);
     p->picture = (bstr){0};
-    p->used = p->ended = p->done = p->any_out = false;
+    p->used = p->all_read = p->ended = p->done = p->any_out = false;
     p->empty_takes = 0;
 }
 
