@@ -20,6 +20,7 @@
 #include <stdbool.h>
 
 struct mp_log;
+struct mpv_global;
 
 // The sound card of the Amlogic video chips. What its devices play goes to the
 // HDMI port, as PCM, unless the card's mixer said before that a bitstream
@@ -27,6 +28,11 @@ struct mp_log;
 
 // Is this card number of ALSA such a card?
 bool aml_sound_is_card(int card);
+
+// Will mpv's sound go to such a card? The options say so before anything is
+// opened: ALSA is the only output named, by --ao or by --audio-device. Another
+// one named behind it would get the bitstream that ALSA could not play.
+bool aml_sound_is_output(struct mpv_global *global);
 
 struct aml_sound {
     bool is_set;        // the mixer was set, for the card of that number

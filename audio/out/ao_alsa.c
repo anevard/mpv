@@ -686,7 +686,7 @@ static int init_device(struct ao *ao, int mode)
         device = ao->device;
 
 #if HAVE_AMLOGIC
-    if (mp_is_spdif_wanted(ao->global) &&
+    if (mp_is_aml_sound_wanted(ao->global) &&
         !aml_sound_set(&p->sound, ao->log, device, ao->format, ao->channels.num))
         goto alsa_error;
 #endif

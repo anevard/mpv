@@ -54,7 +54,16 @@
 #include "filter_internal.h"
 
 #if HAVE_AMLOGIC
+#include "audio/out/aml_aud_cap.h"
+#include "audio/out/aml_sound.h"
 #include "video/amlogic/aml.h"
+
+// --amlogic-audio: what goes out undecoded through the Amlogic sound card.
+enum {
+    AMLOGIC_AUDIO_AUTO,     // what the device on the HDMI port takes
+    AMLOGIC_AUDIO_DECODE,   // nothing
+    AMLOGIC_AUDIO_SPDIF,    // what --audio-spdif names, as on any other card
+};
 #endif
 
 struct dec_queue_opts {
@@ -110,6 +119,9 @@ struct dec_wrapper_opts {
     struct dec_queue_opts *adec_queue_opts;
     int64_t video_reverse_size;
     int64_t audio_reverse_size;
+#if HAVE_AMLOGIC
+    int amlogic_audio;
+#endif
 };
 
 static int decoder_list_help(struct mp_log *log, const m_option_t *opt,
@@ -128,6 +140,11 @@ const struct m_sub_options dec_wrapper_conf = {
         {"audio-spdif", OPT_STRING(audio_spdif),
             .flags = UPDATE_AD,
             .help = decoder_list_help},
+#if HAVE_AMLOGIC
+        {"amlogic-audio", OPT_CHOICE(amlogic_audio,
+            {"auto", AMLOGIC_AUDIO_AUTO}, {"decode", AMLOGIC_AUDIO_DECODE},
+            {"spdif", AMLOGIC_AUDIO_SPDIF}), .flags = UPDATE_AD},
+#endif
         {"video-rotate", OPT_CHOICE(video_rotate, {"no", -1}),
             .flags = UPDATE_IMGPAR, M_RANGE(0, 359)},
         {"video-aspect-override", OPT_ASPECT(movie_aspect),
@@ -460,6 +477,26 @@ static bool reinit_decoder(struct priv *p)
         bool try_spdif = p->try_spdif;
         mp_mutex_unlock(&p->cache_lock);
 
+#if HAVE_AMLOGIC && HAVE_ALSA
+        // On this sound card it is not --audio-spdif that decides.
+        const char *codec = p->codec->codec;
+        if (try_spdif && codec && p->opts->amlogic_audio != AMLOGIC_AUDIO_SPDIF &&
+            aml_sound_is_output(p->public.f->global))
+        {
+            try_spdif = false;
+            const char *name = "";
+            if (p->opts->amlogic_audio == AMLOGIC_AUDIO_AUTO)
+                name = aml_aud_cap_ask(p->log, codec, p->codec->channels.num,
+                                       p->codec->samplerate);
+            list = select_spdif_codec(codec, name);
+            if (list->num_entries) {
+                driver = &ad_spdif;
+            } else {
+                TA_FREEP(&list);
+            }
+        }
+#endif
+
         if (try_spdif && p->codec->codec) {
             struct mp_decoder_list *spdif =
                 select_spdif_codec(p->codec->codec, p->opts->audio_spdif);
@@ -606,10 +643,11 @@ void mp_decoder_wrapper_set_container_fps(struct mp_decoder_wrapper *d, double f
 }
 
 #if HAVE_AMLOGIC
-bool mp_is_spdif_wanted(struct mpv_global *global)
+bool mp_is_aml_sound_wanted(struct mpv_global *global)
 {
     struct dec_wrapper_opts *opts = mp_get_config_group(NULL, global, &dec_wrapper_conf);
-    bool wanted = opts->audio_spdif && opts->audio_spdif[0];
+    bool wanted = opts->amlogic_audio != AMLOGIC_AUDIO_SPDIF ||
+                  (opts->audio_spdif && opts->audio_spdif[0]);
     talloc_free(opts);
     return wanted;
 }

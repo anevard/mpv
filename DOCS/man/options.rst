@@ -2145,6 +2145,22 @@ Audio
     to modify a previously specified list, but you should not need these for
     typical use.
 
+``--amlogic-audio=<auto|decode|spdif>``
+    Which compressed audio goes out undecoded through the sound card of an
+    Amlogic video chip. On any other sound card this option does nothing, and
+    ``--audio-spdif`` applies. It is only available if mpv was built with
+    ``-Damlogic=enabled``.
+
+    :auto:   What the device on the HDMI port says that it takes: AC-3, E-AC-3,
+             TrueHD, DTS and DTS-HD. It is asked for each file. The rest is
+             decoded. ``--audio-spdif`` is ignored. (Default)
+    :decode: Nothing. ``--audio-spdif`` is ignored.
+    :spdif:  The codecs that ``--audio-spdif`` names, without asking the device.
+
+    ``auto`` and ``decode`` apply only if ``alsa`` is the only audio output that
+    ``--ao`` names, or if ``--audio-device`` names it and ``--ao`` nothing.
+    ``--volume`` and ``--mute`` have no effect on audio that is not decoded.
+
 ``--audio-spdif=<codecs>``
     List of codecs for which compressed audio passthrough should be used. This
     works for both classic S/PDIF and HDMI.

@@ -22,10 +22,15 @@
 #include <alsa/asoundlib.h>
 
 #include "aml_sound.h"
+#include "ao.h"
 #include "audio/format.h"
 #include "common/common.h"
 #include "common/msg.h"
 #include "misc/bstr.h"
+#include "options/m_config.h"
+#include "options/m_option.h"
+
+extern const struct m_sub_options ao_conf;
 
 #define CARD_NAME "AML-AUGESOUND"
 
@@ -74,6 +79,21 @@ static int find_card(const char *name)
     int number = snd_card_get_index(id);
     talloc_free(id);
     return number;
+}
+
+bool aml_sound_is_output(struct mpv_global *global)
+{
+    struct ao_opts *opts = mp_get_config_group(NULL, global, &ao_conf);
+    bstr driver, device;
+    bstr_split_tok(bstr0(opts->audio_device), "/", &driver, &device);
+    bool is_alsa = bstr_equals0(driver, "alsa");
+    const char *name = is_alsa ? bstrto0(opts, device) : "";
+    struct m_obj_settings *list = opts->audio_driver_list;
+    if (list && list[0].name)
+        is_alsa = !strcmp(list[0].name, "alsa") && !list[1].name;
+    bool is_output = is_alsa && aml_sound_is_card(find_card(name));
+    talloc_free(opts);
+    return is_output;
 }
 
 // Tell the card that a format comes on this device, and PCM on all others. One

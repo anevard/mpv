@@ -1006,7 +1006,8 @@ if features['amlogic']
                      'video/decode/vd_amlogic.c',
                      'video/out/vo_amlogic.c')
     if features['alsa']
-        sources += files('audio/out/aml_sound.c')
+        sources += files('audio/out/aml_aud_cap.c',
+                         'audio/out/aml_sound.c')
     endif
 endif
 
