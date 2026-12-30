@@ -25,6 +25,7 @@
 #include <unistd.h>
 
 #include "aml_frames.h"
+#include "aml_ioctl.h"
 #include "common/common.h"
 #include "common/msg.h"
 #include "mpv_talloc.h"
@@ -169,6 +170,15 @@ static void unref(struct aml_frames *f)
     }
 }
 
+// How many of the pictures that are out the driver does not know any more. After
+// a fault in a film the VC-1 decoder starts again by itself, and the driver then
+// forgets all that are out, without a word.
+static int count_forgotten(struct aml_frames *f)
+{
+    int known = 0;
+    return call_driver(f->fd, AML_IOC_GET_VFQ, &known) ? f->num_out - known : 0;
+}
+
 // Give the oldest pictures back, to be shown or dropped. The driver treats all
 // up to the named one the same way, and also all others if it does not know it.
 static bool give_back(struct aml_frames *f, int num, bool show)
@@ -178,7 +188,7 @@ static bool give_back(struct aml_frames *f, int num, bool show)
         .index = f->out[num - 1]->index,
         .flags = show ? 0 : V4L2_BUF_FLAG_DONE,
     };
-    bool ok = call_driver(f->fd, VIDIOC_QBUF, &buf);
+    bool ok = num <= count_forgotten(f) || call_driver(f->fd, VIDIOC_QBUF, &buf);
     if (!ok)
         set_failed(f, "give a picture back to the decoder");
 

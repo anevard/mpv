@@ -55,6 +55,17 @@ static int find(const struct aml_times *t, int64_t us)
     return -1;
 }
 
+// Return the place of the one with the lowest time, or -1.
+static int find_earliest(const struct aml_times *t)
+{
+    int first = t->num ? 0 : -1;
+    for (int n = 1; n < t->num; n++) {
+        if (t->written[n].us < t->written[first].us)
+            first = n;
+    }
+    return first;
+}
+
 double aml_times_take(struct aml_times *t, int64_t us)
 {
     double pts = us >= SHIFT_US ? (us - SHIFT_US) / 1e6 : MP_NOPTS_VALUE;
@@ -74,10 +85,21 @@ double aml_times_take(struct aml_times *t, int64_t us)
         }
     }
 
-    // If there was none, it is the next of those written without a time.
-    int untimed = find(t, 0);
-    if (!any && untimed >= 0)
-        MP_TARRAY_REMOVE_AT(t->written, t->num, untimed);
+    if (any)
+        return pts;
+
+    // If there was none, it is the next of those written without a time. If
+    // there is none of those either, and the driver counts from 0, then it has
+    // lost all times after a fault in the film. The pictures still come out in
+    // order, so this is the earliest one.
+    int next = find(t, 0);
+    if (next < 0 && us < SHIFT_US) {
+        next = find_earliest(t);
+        if (next >= 0)
+            pts = t->written[next].pts;
+    }
+    if (next >= 0)
+        MP_TARRAY_REMOVE_AT(t->written, t->num, next);
     return pts;
 }
 

@@ -43,7 +43,8 @@ void aml_times_add(struct aml_times *t, double pts);
 // A picture came out with this time. Return its pts: exactly the one that was
 // added, if the time is in the list. Else the driver has made the time up. Then
 // it is turned into a pts, or MP_NOPTS_VALUE if that would be below 0: without
-// any time from the film the driver counts from 0.
+// any time from the film the driver counts from 0. If it does so though each
+// picture was written with a time, this is the earliest one in the list.
 // The picture leaves the list, and with it those that should have come out
 // before it: the decoder left them out.
 double aml_times_take(struct aml_times *t, int64_t us);

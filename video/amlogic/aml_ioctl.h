@@ -109,3 +109,6 @@ struct aml_sysinfo {
 #define AML_IOC_SYSINFO _IOW('S', 0x0a, int)    // takes a struct aml_sysinfo
 #define AML_IOC_SET     _IOW('S', 0xc2, struct aml_parm)
 #define AML_IOC_GET_EX  _IOWR('S', 0xc3, struct aml_parm_ex)
+
+// For /dev/video10: how many pictures are out, taken and not given back.
+#define AML_IOC_GET_VFQ _IOR('V', 0x01, int)
