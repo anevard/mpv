@@ -186,8 +186,25 @@ static void switch_off(struct aml_dovi *dovi)
     show_next_picture(dovi);
 }
 
+// What the mode commits since the last look have changed.
+static void look_at_commits(struct aml_dovi *dovi)
+{
+    int commits = aml_display_caps(dovi->display)->mode_commits;
+    if (commits == dovi->commits)
+        return;
+    dovi->commits = commits;
+    dovi->port_dolby = dovi->now.on && !makes_something_else(dovi);
+    if (!dovi->now.on && get(dovi, AML_DV_ENABLE) == 1)
+        MP_WARN(dovi, "The driver switched Dolby Vision on with the mode, and no film asks for it.\n");
+    // The driver sets dv_policy anew each time, never to a forced mode.
+    if (dovi->now.on && get(dovi, AML_DV_POLICY) != dovi->now.policy)
+        switch_on(dovi, &dovi->now);
+}
+
 bool aml_dovi_begin(struct aml_dovi *dovi, int profile, const struct aml_mode *mode)
 {
+    // The film before may have been left between its mode and its first picture.
+    look_at_commits(dovi);
     struct aml_dovi_choice c =
         aml_dovi_choose(profile, mode, aml_display_caps(dovi->display),
                         dovi->supported, dovi->force_sdr);
@@ -216,21 +233,6 @@ bool aml_dovi_begin(struct aml_dovi *dovi, int profile, const struct aml_mode *m
     dovi->now = c;
     dovi->asked = false;
     return c.on;
-}
-
-// What the mode commits since the last look have changed.
-static void look_at_commits(struct aml_dovi *dovi)
-{
-    int commits = aml_display_caps(dovi->display)->mode_commits;
-    if (commits == dovi->commits)
-        return;
-    dovi->commits = commits;
-    dovi->port_dolby = dovi->now.on && !makes_something_else(dovi);
-    if (!dovi->now.on && get(dovi, AML_DV_ENABLE) == 1)
-        MP_WARN(dovi, "The driver switched Dolby Vision on with the mode, and no film asks for it.\n");
-    // The driver sets dv_policy anew each time, never to a forced mode.
-    if (dovi->now.on && get(dovi, AML_DV_POLICY) != dovi->now.policy)
-        switch_on(dovi, &dovi->now);
 }
 
 bool aml_dovi_commit_now(struct aml_dovi *dovi)
