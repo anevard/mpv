@@ -63,7 +63,8 @@ void aml_frames_drop(struct aml_frame *frame);
 
 // Start anew for another film or after a seek: all pictures still out are
 // dropped. Call it before the decoder port is closed or reset, and take nothing
-// until the port is open again.
+// until the port is open again. Right after a picture was shown it waits, up to
+// 84 ms, until the display reads only what the driver keeps at that close.
 // wake may be NULL. It is called from another thread, must not call aml_frames,
 // and is not called any more once the next aml_frames_new_run has returned.
 void aml_frames_new_run(struct aml_frames *f, void (*wake)(void *ctx), void *ctx);

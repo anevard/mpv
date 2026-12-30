@@ -30,6 +30,7 @@
 #include "mpv_talloc.h"
 #include "osdep/io.h"
 #include "osdep/threads.h"
+#include "osdep/timer.h"
 
 #define DEVICE "/dev/video10"
 #define DRIVER_NAME "amlvideo"
@@ -43,6 +44,13 @@
 // example while the display has too many waiting, and not tell when that is over.
 #define RETRY_MS 10
 
+// The driver takes a shown picture at the next refresh, and the display still
+// reads the one before it until the refresh after that. When the decoder's port
+// closes, the driver keeps only the picture it took last. The memory of the one
+// before is cleared for the next decoder: what the display has not read of it by
+// then turns green. So this is two refreshes, at 23.976 Hz, the slowest rate.
+#define ON_SCREEN_MS 84
+
 struct aml_frames {
     struct mp_log *log;
     int fd;
@@ -53,6 +61,7 @@ struct aml_frames {
     mp_mutex lock;              // for all below, and for every call of the driver
     struct aml_frame *out[MAX_OUT];     // not given back to the driver, oldest first
     int num_out;
+    int64_t shown_time;         // when the last one was given back to be shown, or 0
     void (*wake)(void *ctx);
     void *wake_ctx;
     bool wanted;                // the last take found none
@@ -256,6 +265,7 @@ bool aml_frames_show(struct aml_frame *frame)
         give_back(f, n, false);
     if (n >= 0) {
         shown = give_back(f, 1, true);
+        f->shown_time = mp_time_ns();
         give_back_dropped(f);
     }
     mp_mutex_unlock(&f->lock);
@@ -285,7 +295,13 @@ void aml_frames_new_run(struct aml_frames *f, void (*wake)(void *ctx), void *ctx
     f->wanted = f->woken = f->refused = f->failed = false;
     f->wake = wake;
     f->wake_ctx = ctx;
+    int64_t until = f->shown_time ? f->shown_time + MP_TIME_MS_TO_NS(ON_SCREEN_MS) : 0;
     mp_mutex_unlock(&f->lock);
+
+    // No picture is out any more, so none can be shown while this waits.
+    int64_t left = until - mp_time_ns();
+    if (left > 0)
+        mp_sleep_ns(left);
 }
 
 void aml_frames_close(struct aml_frames *f)
