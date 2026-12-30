@@ -249,7 +249,10 @@ bstr aml_bitstream_end(struct aml_bitstream *b)
     static const uint8_t stuffing[STUFFING];
     b->out.len = 0;
     if (b->key.len) {
-        bstr_xappend(b, &b->out, b->key);
+        // Once is not enough: the chip was not done with a picture that had
+        // only the stuffing behind it. The second one stays inside.
+        for (int n = 0; n < 2; n++)
+            bstr_xappend(b, &b->out, b->key);
         bstr_xappend(b, &b->out, (bstr){(uint8_t *)stuffing, STUFFING});
     }
     return b->out;
