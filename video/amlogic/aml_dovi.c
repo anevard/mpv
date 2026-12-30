@@ -29,6 +29,8 @@
 #define DISABLE_VIDEO "/sys/class/video/disable_video"
 // What Dolby Vision's part of the chip makes now, in the numbers of dv_mode.
 #define TARGET_MODE "/sys/module/aml_media/parameters/amdv_target_mode"
+// Bits 0 to 2, all of them: the device can do Dolby Vision.
+#define SUPPORT_INFO "/sys/class/amdolby_vision/support_info"
 
 enum { TV_LED, PLAYER_LED };                                // dv_ll_policy
 enum { FOLLOW = 1, FORCE = 2 };                             // dv_policy
@@ -40,6 +42,7 @@ struct aml_dovi {
     struct mp_log *log;
     struct aml_display *display;
     struct aml_sysfs *sysfs;
+    bool supported;     // by the chip and what the driver has loaded for it
     bool force_sdr;
     struct aml_dovi_choice now;     // for the last film
     int found[AML_NUM_SWITCHES];
@@ -49,13 +52,15 @@ struct aml_dovi {
 };
 
 struct aml_dovi_choice aml_dovi_choose(int profile, const struct aml_display_caps *caps,
-                                       bool force_sdr)
+                                       bool supported, bool force_sdr)
 {
     bool taken = caps->dv_tv_led || caps->dv_player_led;
     if (!profile)
         return (struct aml_dovi_choice){.why = "the film has none"};
     if (!caps->dv_switches)
         return (struct aml_dovi_choice){.why = "the driver has no switches for it"};
+    if (!supported)
+        return (struct aml_dovi_choice){.why = "the driver says that this device cannot do it"};
     if (profile != 5 && profile != 8)
         return (struct aml_dovi_choice){.why = "of this profile only the base layer is played"};
     if (profile == 8 && force_sdr)
@@ -101,6 +106,14 @@ static bool makes_something_else(struct aml_dovi *dovi)
     return mode == HDR10 || mode == SDR_10BIT || mode == SDR_8BIT;
 }
 
+static bool is_supported(struct aml_dovi *dovi)
+{
+    char *info = aml_sysfs_get(dovi, SUPPORT_INFO);
+    int bits = info ? atoi(info) : 0;
+    talloc_free(info);
+    return (bits & 7) == 7;
+}
+
 struct aml_dovi *aml_dovi_create(void *ta_parent, struct mp_log *log,
                                  struct aml_display *display, struct aml_sysfs *s,
                                  bool force_sdr)
@@ -109,6 +122,7 @@ struct aml_dovi *aml_dovi_create(void *ta_parent, struct mp_log *log,
     dovi->log = log;
     dovi->display = display;
     dovi->sysfs = s;
+    dovi->supported = is_supported(dovi);
     dovi->force_sdr = force_sdr;
     for (int n = 0; n < AML_NUM_SWITCHES; n++)
         dovi->found[n] = get(dovi, n);
@@ -127,11 +141,21 @@ static bool switch_on(struct aml_dovi *dovi, const struct aml_dovi_choice *c)
            set(dovi, AML_HDR10PLUS, 0);
 }
 
+// The driver keeps the last picture on the screen. With Dolby Vision switched on
+// or off it would have wrong colours.
+static void go_black(struct aml_dovi *dovi)
+{
+    aml_sysfs_set(dovi->sysfs, DISABLE_VIDEO, "1");
+}
+
+static void show_next_picture(struct aml_dovi *dovi)
+{
+    aml_sysfs_set(dovi->sysfs, DISABLE_VIDEO, "2");
+}
+
 static void switch_off(struct aml_dovi *dovi)
 {
-    // The driver keeps the last picture on the screen. Without Dolby Vision it
-    // would have wrong colours.
-    aml_sysfs_set(dovi->sysfs, DISABLE_VIDEO, "1");
+    go_black(dovi);
     // As long as a mode is forced, the chip does not come to rest by itself.
     if (get(dovi, AML_DV_POLICY) == FORCE)
         set(dovi, AML_DV_MODE, BYPASS);
@@ -147,20 +171,24 @@ static void switch_off(struct aml_dovi *dovi)
 
     set(dovi, AML_HDR10PLUS, 1);
     set(dovi, AML_DV_ENABLE, 0);
-    aml_sysfs_set(dovi->sysfs, DISABLE_VIDEO, "2");
+    show_next_picture(dovi);
 }
 
 bool aml_dovi_begin(struct aml_dovi *dovi, int profile)
 {
     struct aml_dovi_choice c =
-        aml_dovi_choose(profile, aml_display_caps(dovi->display), dovi->force_sdr);
+        aml_dovi_choose(profile, aml_display_caps(dovi->display), dovi->supported,
+                        dovi->force_sdr);
     mp_msg(dovi->log, profile ? MSGL_INFO : MSGL_V, "Dolby Vision %s (profile %d): %s\n",
            c.on ? "on" : "off", profile, c.why);
 
     // The display and the option stay the same, so two films that need it on
     // need the same values.
     if (c.on && !dovi->now.on) {
-        if (!switch_on(dovi, &c)) {
+        go_black(dovi);
+        bool done = switch_on(dovi, &c);
+        show_next_picture(dovi);
+        if (!done) {
             MP_ERR(dovi, "The driver refuses Dolby Vision, so it stays off.\n");
             c = (struct aml_dovi_choice){0};
         }

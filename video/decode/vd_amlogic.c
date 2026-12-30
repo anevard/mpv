@@ -303,6 +303,15 @@ static const struct mp_filter_info vd_amlogic_filter = {
     .destroy = destroy,
 };
 
+// 0 if the film has no Dolby Vision. With an enhancement layer in the same track
+// it is profile 7, of which only the base layer is played.
+static int dovi_profile(const struct mp_codec_params *codec)
+{
+    if (!codec->dovi)
+        return 0;
+    return codec->dv_el_present ? 7 : codec->dv_profile;
+}
+
 static struct mp_decoder *create(struct mp_filter *parent,
                                  struct mp_codec_params *codec,
                                  const char *decoder)
@@ -329,7 +338,8 @@ static struct mp_decoder *create(struct mp_filter *parent,
 
     aml_frames_new_run(p->frames, wake, f);
     p->vc1 = aml_vc1_create(f, codec);
-    p->bitstream = aml_bitstream_open(f->log, codec, false);
+    bool keep_dovi = aml->begin_film && aml->begin_film(aml, dovi_profile(codec));
+    p->bitstream = aml_bitstream_open(f->log, codec, keep_dovi);
     // Not only with the first packet: here mpv can still be told that the chip
     // does not take the film.
     if (!p->bitstream || !open_port(f)) {

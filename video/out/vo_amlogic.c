@@ -18,9 +18,11 @@
 #include "common/msg.h"
 #include "mpv_talloc.h"
 #include "options/m_option.h"
+#include "osdep/threads.h"
 #include "osdep/timer.h"
 #include "video/amlogic/aml.h"
 #include "video/amlogic/aml_display.h"
+#include "video/amlogic/aml_dovi.h"
 #include "video/amlogic/aml_frames.h"
 #include "video/amlogic/aml_mode.h"
 #include "video/amlogic/aml_overlay.h"
@@ -38,10 +40,25 @@
 // 1: a film fills that part, whatever its shape.
 #define SCREEN_MODE "/sys/class/video/screen_mode"
 
+// So long the decoder waits in begin_film. The output can be busy with a mode,
+// and the chip can take 1 s to come to rest.
+#define MAX_WAIT_S 5
+
+// What the decoder asks from its own thread, see begin_film.
+struct question {
+    mp_mutex lock;
+    mp_cond answered;
+    bool open;                  // the output's thread has not taken it yet
+    int dovi_profile;
+    bool has_answer, answer;
+};
+
 struct priv {
     struct aml_display *display;
     struct aml_sysfs *sysfs;
     struct aml_signal *signal;
+    struct aml_dovi *dovi;
+    struct question question;
     struct aml_overlay *overlay;    // NULL if there was no memory for it
     struct aml aml;             // for the decoder
     struct mp_osd_res osd_res;
@@ -77,6 +94,17 @@ static void choose_mode(struct vo *vo, const struct mp_image *film)
         vo_event(vo, VO_EVENT_WIN_STATE);
 }
 
+// The port chooses its colour format only when a mode is set. If that was
+// before the chip's Dolby Vision was switched for this film, set it once more.
+static void correct_format(struct vo *vo)
+{
+    struct priv *p = vo->priv;
+    if (aml_dovi_commit_now(p->dovi)) {
+        aml_display_commit_again(p->display);
+        aml_signal_changed(p->signal);
+    }
+}
+
 static int scale(int pos, int from, int to)
 {
     return (pos * to + from / 2) / from;
@@ -101,6 +129,49 @@ static void place_film(struct vo *vo)
     talloc_free(axis);
 }
 
+// Called from the decoder's thread. Only the output's may use the display, so
+// that one answers, in control(), where it waits for nobody.
+static bool begin_film(struct aml *aml, int dovi_profile)
+{
+    struct priv *p = aml->vo->priv;
+    struct question *q = &p->question;
+    int64_t end = mp_time_ns() + MP_TIME_S_TO_NS(MAX_WAIT_S);
+    mp_mutex_lock(&q->lock);
+    q->dovi_profile = dovi_profile;
+    q->open = true;
+    q->has_answer = false;
+    vo_wakeup(aml->vo);
+    while (!q->has_answer && !mp_cond_timedwait_until(&q->answered, &q->lock, end)) {}
+    bool answer = q->has_answer && q->answer;
+    if (!q->has_answer) {
+        MP_WARN(aml->vo, "The output is busy, so the film plays without Dolby Vision.\n");
+        // It still has to be off for this film.
+        q->dovi_profile = 0;
+        q->open = true;
+    }
+    mp_mutex_unlock(&q->lock);
+    return answer;
+}
+
+static void answer_decoder(struct vo *vo)
+{
+    struct priv *p = vo->priv;
+    struct question *q = &p->question;
+    mp_mutex_lock(&q->lock);
+    while (q->open) {
+        int dovi_profile = q->dovi_profile;
+        q->open = false;
+        mp_mutex_unlock(&q->lock);
+        bool answer = aml_dovi_begin(p->dovi, dovi_profile);
+        mp_mutex_lock(&q->lock);
+        q->answer = answer;
+        // Open again: the decoder did not wait, and this answer came too late.
+        q->has_answer = !q->open;
+        mp_cond_broadcast(&q->answered);
+    }
+    mp_mutex_unlock(&q->lock);
+}
+
 // The decoder finds p->aml in mpv's list of devices. If the device cannot be
 // opened there are no films, but the display can still be used.
 static void offer_decoder(struct vo *vo)
@@ -110,6 +181,8 @@ static void offer_decoder(struct vo *vo)
         .hwdec = {.driver_name = "amlogic", .hw_imgfmt = IMGFMT_AMLOGIC},
         .frames = aml_frames_open(vo->log),
         .path = p->deinterlace ? AML_FEED_DEINTERLACE : AML_FEED_NO_DEINTERLACE,
+        .begin_film = begin_film,
+        .vo = vo,
     };
     vo->hwdec_devs = hwdec_devices_create();
     hwdec_devices_add(vo->hwdec_devs, &p->aml.hwdec);
@@ -135,6 +208,9 @@ static void uninit(struct vo *vo)
     aml_display_wait_refresh(p->display, &time);
     aml_sysfs_set(p->sysfs, DISABLE_VIDEO, "1");
     withdraw_decoder(vo);
+    mp_cond_destroy(&p->question.answered);
+    mp_mutex_destroy(&p->question.lock);
+    aml_dovi_end(p->dovi);
     aml_overlay_destroy(p->overlay);
     aml_display_close(p->display);
     aml_sysfs_restore_all(p->sysfs);
@@ -151,6 +227,9 @@ static int preinit(struct vo *vo)
     p->sysfs = aml_sysfs_create(vo, vo->log);
     aml_sysfs_set(p->sysfs, BLACKOUT_POLICY, "0");
     p->signal = aml_signal_start(vo, vo->log, p->sysfs, p->force_sdr);
+    p->dovi = aml_dovi_create(vo, vo->log, p->display, p->sysfs, p->force_sdr);
+    mp_mutex_init(&p->question.lock);
+    mp_cond_init(&p->question.answered);
     p->overlay = aml_overlay_create(vo, vo->global, p->display);
     if (!p->overlay)
         MP_ERR(vo, "Films play without subtitles and messages.\n");
@@ -201,6 +280,9 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
         choose_mode(vo, frame->current);
         place_film(vo);
     }
+    // Drawn once more, it can be a picture of the film before.
+    if (frame->current && !frame->redraw)
+        correct_format(vo);
     draw_overlay(vo, frame->current ? frame->current->pts : 0);
     p->picture = frame->current ? (void *)frame->current->planes[3] : NULL;
     p->redraw = frame->redraw;
@@ -224,6 +306,9 @@ static void flip_page(struct vo *vo)
     }
     if (aml_display_wait_refresh(p->display, &time))
         p->refresh_time = mp_time_ns_from_clock(CLOCK_MONOTONIC, time);
+    // What the chip makes of the film shows only once it has a picture.
+    if (p->picture)
+        correct_format(vo);
 }
 
 // The picture is on the screen one refresh after the chip took it. That is so
@@ -239,6 +324,9 @@ static int control(struct vo *vo, uint32_t request, void *data)
 {
     struct priv *p = vo->priv;
     switch (request) {
+    case VOCTRL_CHECK_EVENTS:
+        answer_decoder(vo);
+        return VO_TRUE;
     case VOCTRL_GET_DISPLAY_FPS: {
         const struct aml_display_caps *caps = aml_display_caps(p->display);
         if (caps->current < 0)

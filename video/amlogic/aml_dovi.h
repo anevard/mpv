@@ -36,7 +36,8 @@ struct mp_log;
 //  5. aml_dovi_end, once, with the last decoder port closed and before the
 //     display is closed and struct aml_sysfs puts its values back.
 //
-// 2 to the first picture of 4, and 5, belong under a black screen.
+// If 2 switches Dolby Vision on or off, the screen is black from then on to the
+// film's first picture. If 5 does, it stays black.
 struct aml_dovi;
 
 // What to do with a film.
@@ -48,9 +49,9 @@ struct aml_dovi_choice {
 };
 
 // The rule by itself; it changes nothing. profile is the film's, 0 if it is
-// not Dolby Vision.
+// not Dolby Vision. supported: the driver says that the device can do it.
 struct aml_dovi_choice aml_dovi_choose(int profile, const struct aml_display_caps *caps,
-                                       bool force_sdr);
+                                       bool supported, bool force_sdr);
 
 // Changes nothing yet. With force_sdr every film leaves the port as SDR.
 struct aml_dovi *aml_dovi_create(void *ta_parent, struct mp_log *log,
@@ -59,8 +60,9 @@ struct aml_dovi *aml_dovi_create(void *ta_parent, struct mp_log *log,
 
 // Get the chip ready for a film. If it returns true, HEVC unit 62 has to stay
 // in the film; if not, 62 and 63 are taken out as ever. Between two films that
-// both go through Dolby Vision it writes nothing. After the last of them it
-// switches the video layer off until the next picture, and can take 1 s.
+// both go through Dolby Vision it writes nothing. Before the first of them and
+// after the last it switches the video layer off until the next picture. The
+// latter can take 1 s.
 bool aml_dovi_begin(struct aml_dovi *dovi, int profile);
 
 // True if the port has the wrong colour format for the film and the time has
