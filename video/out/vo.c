@@ -1160,6 +1160,19 @@ static void wait_until(int64_t target, bool exact)
     while (mp_time_ns() < target) {}
 }
 
+// The vsync of the grid that a frame with this pts is due on. Moves the
+// rounding edge, see render_frame().
+static int64_t nearest_vsync(struct vo_internal *in, int64_t pts)
+{
+    double slots = (pts - in->vsync_grid) / in->vsync_interval;
+    double below = floor(slots);
+    double phase = slots - below;
+    bool up = phase > in->round_edge;
+    in->round_edge = up ? MPMAX(MPMIN(in->round_edge, phase - 0.1), 0.4)
+                        : MPMIN(MPMAX(in->round_edge, phase + 0.1), 0.6);
+    return in->vsync_grid + (int64_t)(in->vsync_interval * (below + up));
+}
+
 static bool render_frame(struct vo *vo)
 {
     struct vo_internal *in = vo->in;
@@ -1237,17 +1250,20 @@ static bool render_frame(struct vo *vo)
     // frames for most rates, as long as the file for a rate that divides the
     // refresh rate. Frames elsewhere between the vsyncs leave the edge alone,
     // at 24 fps on 60 Hz every second frame is half a vsync from the others.
+    // A grid that was not updated for a second, as after a pause, does not say
+    // where the vsyncs are. The one nearest to the pts is then the first after
+    // the point half a vsync before it, so a frame that follows another is
+    // presented there. Presented at its pts it would be shown on the vsync
+    // after it, and half of the time that is the one the next frame is due on.
     int64_t due = 0;
-    if (!frame->display_synced && !follows && duration >= 0 && in->vsync_grid &&
-        now - in->vsync_grid < MP_TIME_S_TO_NS(1))
-    {
-        double slots = (pts - in->vsync_grid) / in->vsync_interval;
-        double below = floor(slots);
-        double phase = slots - below;
-        bool up = phase > in->round_edge;
-        in->round_edge = up ? MPMAX(MPMIN(in->round_edge, phase - 0.1), 0.4)
-                            : MPMIN(MPMAX(in->round_edge, phase + 0.1), 0.6);
-        due = in->vsync_grid + (int64_t)(in->vsync_interval * (below + up));
+    bool timed = !frame->display_synced && !follows && duration >= 0 && in->vsync_grid;
+    bool old_grid = timed && now - in->vsync_grid >= MP_TIME_S_TO_NS(1);
+    bool resumed = old_grid && in->hasframe_rendered;
+    if (resumed) {
+        in->round_edge = 0.5;
+        target = pts - (int64_t)(in->vsync_interval * (1 + in->late.lead) / 2);
+    } else if (timed && !old_grid) {
+        due = nearest_vsync(in, pts);
         target = due - (int64_t)(in->vsync_interval * (1 + in->late.lead) / 2);
     }
     // The frame rate counts as matched to the refresh rate when a frame that
@@ -1395,6 +1411,10 @@ static bool render_frame(struct vo *vo)
         }
         bool grid = have_feedback && in->vsync_interval > 1 && !in->follows;
         bool on_grid = grid && update_vsync_grid(in, display_time);
+        // The grid has the vsync of this frame now. That keeps the rounding
+        // edge away from the frames after it.
+        if (resumed && grid)
+            in->last_due = nearest_vsync(in, pts);
         update_vsync_timing_after_swap(vo, display_time, grid, on_grid);
     }
 
