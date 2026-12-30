@@ -2192,15 +2192,21 @@ static void add_packet_locked(struct sh_stream *stream, demux_packet_t *dp)
         // Resume reading once the old position was reached (i.e. we start
         // returning packets where we left off before the refresh).
         // If it's the same position, drop, but continue normally next time.
-        if (queue->correct_dts) {
+        // With sparse streams, the first packet can be a new one already: the
+        // last one was long before, or there was none yet.
+        if (queue->last_pos == -1 && queue->last_dts == MP_NOPTS_VALUE) {
+            ds->refreshing = false;
+        } else if (queue->correct_dts) {
             ds->refreshing = dp->dts < queue->last_dts;
+            drop = dp->dts <= queue->last_dts;
         } else if (queue->correct_pos) {
             ds->refreshing = dp->pos < queue->last_pos;
+            drop = dp->pos <= queue->last_pos;
         } else {
             ds->refreshing = false; // should not happen
             MP_WARN(in, "stream %d: demux refreshing failed\n", ds->index);
+            drop = true;
         }
-        drop = true;
     }
 
     if (drop) {
