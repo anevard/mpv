@@ -33,9 +33,10 @@ struct aml_mode_choice {
 };
 
 // Pick the mode for a film. A width or rate of 0 means unknown.
+// With max_1080p, a mode wider or higher than 1920x1080 is never picked.
 // Return false if the list has no mode that can be used.
 bool aml_mode_choose(const struct aml_mode *modes, int num_modes,
-                     int film_w, int film_h, double film_fps,
+                     int film_w, int film_h, double film_fps, bool max_1080p,
                      struct aml_mode_choice *out);
 
 // The mode's exact rate.

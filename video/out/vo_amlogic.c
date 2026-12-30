@@ -54,6 +54,7 @@ struct priv {
     double initial_fps;         // option: the rate to assume before the first film, 0 for none
     bool deinterlace;           // option: films go through the driver's deinterlacer
     bool force_sdr;             // option: SDR also for a display that takes HDR
+    bool max_1080p;             // option: 4K films in 1080p also on a 4K display
 };
 
 // Without a mode for the film, it plays in the mode the display is in.
@@ -67,7 +68,7 @@ static void choose_mode(struct vo *vo, const struct mp_image *film)
     p->mode_chosen = true;
     aml_signal_changed(p->signal);
     if (!aml_mode_choose(caps->modes, caps->num_modes, film->params.w, film->params.h,
-                         film->nominal_fps, &choice))
+                         film->nominal_fps, p->max_1080p, &choice))
     {
         MP_ERR(vo, "The display has no mode that can be used.\n");
         return;
@@ -269,6 +270,7 @@ const struct vo_driver video_out_amlogic = {
         {"deinterlace", OPT_BOOL(deinterlace)},
         {"force-sdr", OPT_BOOL(force_sdr)},
         {"initial-fps", OPT_DOUBLE(initial_fps)},
+        {"max-1080p", OPT_BOOL(max_1080p)},
         {0},
     },
     .options_prefix = "amlogic",

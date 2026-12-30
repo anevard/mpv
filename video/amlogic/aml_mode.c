@@ -61,12 +61,15 @@ static int find_film_rate(const struct aml_mode *modes, int num,
 
 // Return a mode that has the size to use, or NULL.
 static const struct aml_mode *choose_size(const struct aml_mode *modes, int num,
-                                          int film_w, int film_h, int rate)
+                                          int film_w, int film_h, int rate,
+                                          bool max_1080p)
 {
     const struct aml_mode *own = NULL, *full_hd = NULL, *largest = NULL;
     for (int n = 0; n < num; n++) {
         const struct aml_mode *m = &modes[n];
         if (m->interlaced)
+            continue;
+        if (max_1080p && (m->w > 1920 || m->h > 1080))
             continue;
         if (is_size_of(m, film_w, film_h) && (!own || area(m) < area(own)))
             own = m;
@@ -99,7 +102,7 @@ static int highest_rate(const struct aml_mode *modes, int num,
 }
 
 bool aml_mode_choose(const struct aml_mode *modes, int num_modes,
-                     int film_w, int film_h, double film_fps,
+                     int film_w, int film_h, double film_fps, bool max_1080p,
                      struct aml_mode_choice *out)
 {
     // The rate comes from the file and can be anything. NaN fails both tests.
@@ -111,7 +114,8 @@ bool aml_mode_choose(const struct aml_mode *modes, int num_modes,
     int rate = lrint(film_fps);
     bool fractional = fabs(film_fps * 1001 / 1000 - rate) < fabs(film_fps - rate);
 
-    const struct aml_mode *size = choose_size(modes, num_modes, film_w, film_h, rate);
+    const struct aml_mode *size =
+        choose_size(modes, num_modes, film_w, film_h, rate, max_1080p);
     if (!size)
         return false;
 
