@@ -770,8 +770,21 @@ static char *track_layout_hash(struct MPContext *mpctx)
     return h;
 }
 
+// Whether the option stored at ptr was set for the current file only, e.g. with
+// the options of loadfile, with --{ --}, or in the file's own config file.
+static bool is_file_local(struct MPContext *mpctx, void *ptr)
+{
+    for (int n = 0; n < m_config_get_co_count(mpctx->mconfig); n++) {
+        struct m_config_option *co = m_config_get_co_index(mpctx->mconfig, n);
+        if (co->data == ptr && co->is_set_locally)
+            return true;
+    }
+    return false;
+}
+
 // Normally, video/audio/sub track selection is persistent across files. This
 // code resets track selection if the new file has a different track layout.
+// A track set for the new file only does not come from the old one, so it stays.
 static void check_previous_track_selection(struct MPContext *mpctx)
 {
     struct MPOpts *opts = mpctx->opts;
@@ -785,7 +798,8 @@ static void check_previous_track_selection(struct MPContext *mpctx)
         // defaults are -1 (default selection), or -2 (off) for secondary tracks.
         for (int t = 0; t < STREAM_TYPE_COUNT; t++) {
             for (int i = 0; i < num_ptracks[t]; i++) {
-                if (opts->stream_id[i][t] >= 0)
+                if (opts->stream_id[i][t] >= 0 &&
+                    !is_file_local(mpctx, &opts->stream_id[i][t]))
                     mark_track_selection(mpctx, i, t, i == 0 ? -1 : -2);
             }
         }
