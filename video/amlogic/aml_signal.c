@@ -31,6 +31,13 @@
 // 1: SDR becomes HDR10 if the display takes it. 0: it stays SDR.
 #define SDR_MODE "/sys/module/aml_media/parameters/sdr_mode"
 
+// The peak in nits that the curves from HDR to SDR are made for: that of HDR10,
+// and that of HDR10+, used if the display names no peak of its own.
+#define HDR10_PEAK "/sys/module/aml_media/parameters/panell"
+#define HDR10PLUS_PEAK "/sys/module/aml_media/parameters/customer_panel_lumin"
+// Chosen by eye on an SDR display, where the driver's own 400 and 380 look dull.
+#define SDR_PEAK "200"
+
 // What leaves the port, one property a line: mode, depth, HDR or SDR and more.
 #define PORT "/sys/class/amhdmitx/amhdmitx0/config"
 #define DISPLAY_HDR "/sys/class/amhdmitx/amhdmitx0/hdr_cap"
@@ -52,6 +59,9 @@ struct aml_signal *aml_signal_start(void *ta_parent, struct mp_log *log,
     aml_sysfs_set(s, HDR_POLICY, "1");
     aml_sysfs_set(s, HDR_MODE, force_sdr ? "1" : "0");
     aml_sysfs_set(s, SDR_MODE, "0");
+    // They count only where HDR becomes SDR.
+    aml_sysfs_set(s, HDR10_PEAK, SDR_PEAK);
+    aml_sysfs_set(s, HDR10PLUS_PEAK, SDR_PEAK);
 
     char *hdr = aml_sysfs_get(signal, DISPLAY_HDR);
     if (hdr && strstr(hdr, "HDR10Plus Supported: 1"))
