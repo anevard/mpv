@@ -408,6 +408,15 @@ void ao_set_paused(struct ao *ao, bool paused, bool eof)
                     ao->driver->reset(ao);
                     p->streaming = false;
                     p->recover_pause = !ao->untimed;
+#if HAVE_AMLOGIC
+                    // The device has thrown away the beginning of a bitstream's
+                    // packet, so the rest of it is of no use to a receiver.
+                    // Silence in its place keeps the sound in step.
+                    if (p->pending && af_fmt_is_spdif(ao->format)) {
+                        mp_aframe_set_silence(p->pending, 0,
+                                              mp_aframe_get_size(p->pending));
+                    }
+#endif
                 }
             } else if (ao->driver->reset || ao->driver->set_pause) {
                 // See ao_reset() why this is done outside of the lock.
