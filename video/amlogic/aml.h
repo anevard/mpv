@@ -24,6 +24,13 @@ struct aml_frames;
 struct mp_decoder_fns;
 struct vo;
 
+// What the output has to know of a film before it gets its first picture.
+struct aml_film {
+    int dovi_profile;   // that of Dolby Vision, 0 for a film without it
+    int w, h;           // these and the rate as for aml_mode_choose
+    double fps;
+};
+
 // What the output has for the decoder. It is in the output's list of devices,
 // under IMGFMT_AMLOGIC, for as long as the output is there.
 struct aml {
@@ -32,12 +39,11 @@ struct aml {
     enum aml_feed_path path;
 
     // Get the chip ready for a film, before its decoder port is opened and with
-    // the one of the film before closed; not again after a seek. dovi_profile
-    // is that of Dolby Vision, 0 for a film without it. Return whether its
-    // metadata have to stay in the film. The decoder may ask from any thread
-    // but the output's. Without an answer in time it is false, and the film
-    // plays as its base layer.
-    bool (*begin_film)(struct aml *aml, int dovi_profile);
+    // the one of the film before closed; not again after a seek. Return whether
+    // the metadata of Dolby Vision have to stay in the film. The decoder may ask
+    // from any thread but the output's. Without an answer in time it is false,
+    // and the film plays as its base layer.
+    bool (*begin_film)(struct aml *aml, const struct aml_film *film);
     struct vo *vo;
 };
 

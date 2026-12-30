@@ -49,7 +49,7 @@ struct question {
     mp_mutex lock;
     mp_cond answered;
     bool open;                  // the output's thread has not taken it yet
-    int dovi_profile;
+    struct aml_film film;
     bool has_answer, answer;
 };
 
@@ -74,19 +74,31 @@ struct priv {
     bool max_1080p;             // option: 4K films in 1080p also on a 4K display
 };
 
+static bool find_mode(struct priv *p, int w, int h, double fps, struct aml_mode_choice *out)
+{
+    const struct aml_display_caps *caps = aml_display_caps(p->display);
+    return aml_mode_choose(caps->modes, caps->num_modes, w, h, fps, p->max_1080p, out);
+}
+
+// The mode that choose_mode will set for a film, or leave. NULL if unknown.
+static const struct aml_mode *coming_mode(struct priv *p, const struct aml_film *film)
+{
+    const struct aml_display_caps *caps = aml_display_caps(p->display);
+    struct aml_mode_choice choice = {.index = caps->current};
+    find_mode(p, film->w, film->h, film->fps, &choice);
+    return choice.index < 0 ? NULL : &caps->modes[choice.index];
+}
+
 // Without a mode for the film, it plays in the mode the display is in.
 static void choose_mode(struct vo *vo, const struct mp_image *film)
 {
     struct priv *p = vo->priv;
-    const struct aml_display_caps *caps = aml_display_caps(p->display);
     struct aml_mode_choice choice;
 
     p->film_fps = film->nominal_fps;
     p->mode_chosen = true;
     aml_signal_changed(p->signal);
-    if (!aml_mode_choose(caps->modes, caps->num_modes, film->params.w, film->params.h,
-                         film->nominal_fps, p->max_1080p, &choice))
-    {
+    if (!find_mode(p, film->params.w, film->params.h, film->nominal_fps, &choice)) {
         MP_ERR(vo, "The display has no mode that can be used.\n");
         return;
     }
@@ -131,13 +143,13 @@ static void place_film(struct vo *vo)
 
 // Called from the decoder's thread. Only the output's may use the display, so
 // that one answers, in control(), where it waits for nobody.
-static bool begin_film(struct aml *aml, int dovi_profile)
+static bool begin_film(struct aml *aml, const struct aml_film *film)
 {
     struct priv *p = aml->vo->priv;
     struct question *q = &p->question;
     int64_t end = mp_time_ns() + MP_TIME_S_TO_NS(MAX_WAIT_S);
     mp_mutex_lock(&q->lock);
-    q->dovi_profile = dovi_profile;
+    q->film = *film;
     q->open = true;
     q->has_answer = false;
     vo_wakeup(aml->vo);
@@ -146,7 +158,7 @@ static bool begin_film(struct aml *aml, int dovi_profile)
     if (!q->has_answer) {
         MP_WARN(aml->vo, "The output is busy, so the film plays without Dolby Vision.\n");
         // It still has to be off for this film.
-        q->dovi_profile = 0;
+        q->film.dovi_profile = 0;
         q->open = true;
     }
     mp_mutex_unlock(&q->lock);
@@ -159,10 +171,10 @@ static void answer_decoder(struct vo *vo)
     struct question *q = &p->question;
     mp_mutex_lock(&q->lock);
     while (q->open) {
-        int dovi_profile = q->dovi_profile;
+        struct aml_film film = q->film;
         q->open = false;
         mp_mutex_unlock(&q->lock);
-        bool answer = aml_dovi_begin(p->dovi, dovi_profile);
+        bool answer = aml_dovi_begin(p->dovi, film.dovi_profile, coming_mode(p, &film));
         mp_mutex_lock(&q->lock);
         q->answer = answer;
         // Open again: the decoder did not wait, and this answer came too late.

@@ -21,6 +21,7 @@
 
 struct aml_display;
 struct aml_display_caps;
+struct aml_mode;
 struct aml_sysfs;
 struct mp_log;
 
@@ -49,8 +50,10 @@ struct aml_dovi_choice {
 };
 
 // The rule by itself; it changes nothing. profile is the film's, 0 if it is
-// not Dolby Vision. supported: the driver says that the device can do it.
-struct aml_dovi_choice aml_dovi_choose(int profile, const struct aml_display_caps *caps,
+// not Dolby Vision. mode is the one that the film will be sent in, NULL if that
+// is unknown. supported: the driver says that the device can do it.
+struct aml_dovi_choice aml_dovi_choose(int profile, const struct aml_mode *mode,
+                                       const struct aml_display_caps *caps,
                                        bool supported, bool force_sdr);
 
 // Changes nothing yet. With force_sdr every film leaves the port as SDR.
@@ -60,10 +63,11 @@ struct aml_dovi *aml_dovi_create(void *ta_parent, struct mp_log *log,
 
 // Get the chip ready for a film. If it returns true, HEVC unit 62 has to stay
 // in the film; if not, 62 and 63 are taken out as ever. Between two films that
-// both go through Dolby Vision it writes nothing. Before the first of them and
-// after the last it switches the video layer off until the next picture. The
-// latter can take 1 s.
-bool aml_dovi_begin(struct aml_dovi *dovi, int profile);
+// both go through Dolby Vision it writes nothing, unless only one of them leaves
+// the port as that. Before the first of them and after the last it switches the
+// video layer off until the next picture. The latter can take 1 s. profile and
+// mode as for aml_dovi_choose: the mode is not set yet.
+bool aml_dovi_begin(struct aml_dovi *dovi, int profile, const struct aml_mode *mode);
 
 // True if the port has the wrong colour format for the film and the time has
 // come to correct it: call aml_display_commit_again then, at once. It is true

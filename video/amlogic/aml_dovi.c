@@ -19,6 +19,7 @@
 
 #include "aml_display.h"
 #include "aml_dovi.h"
+#include "aml_mode.h"
 #include "aml_sysfs.h"
 #include "common/common.h"
 #include "common/msg.h"
@@ -51,10 +52,20 @@ struct aml_dovi {
     bool asked;         // for a commit, since the film began
 };
 
-struct aml_dovi_choice aml_dovi_choose(int profile, const struct aml_display_caps *caps,
+// Many displays take Dolby Vision in all modes but 2160p50 and 2160p60. The
+// driver has the same rule for what it makes of the film.
+static bool is_taken(const struct aml_display_caps *caps, const struct aml_mode *mode)
+{
+    bool is_fast_2160p = mode && mode->h >= 2160 && mode->rate >= 50;
+    return (caps->dv_tv_led || caps->dv_player_led) &&
+           (caps->dv_2160p60 || !is_fast_2160p);
+}
+
+struct aml_dovi_choice aml_dovi_choose(int profile, const struct aml_mode *mode,
+                                       const struct aml_display_caps *caps,
                                        bool supported, bool force_sdr)
 {
-    bool taken = caps->dv_tv_led || caps->dv_player_led;
+    bool taken = is_taken(caps, mode);
     if (!profile)
         return (struct aml_dovi_choice){.why = "the film has none"};
     if (!caps->dv_switches)
@@ -66,7 +77,8 @@ struct aml_dovi_choice aml_dovi_choose(int profile, const struct aml_display_cap
     if (profile == 8 && force_sdr)
         return (struct aml_dovi_choice){.why = "SDR is asked for, and the base layer gives it"};
     if (profile == 8 && !taken)
-        return (struct aml_dovi_choice){.why = "the display takes none, so the base layer is played"};
+        return (struct aml_dovi_choice){.why = "the display takes none in this mode, "
+                                               "so the base layer is played"};
 
     struct aml_dovi_choice c = {.on = true, .ll_policy = PLAYER_LED, .policy = FOLLOW};
     // Profile 5 has no base layer that could be looked at.
@@ -75,7 +87,7 @@ struct aml_dovi_choice aml_dovi_choose(int profile, const struct aml_display_cap
         c.mode = SDR_8BIT;
         c.why = "SDR is asked for, and the chip makes it";
     } else if (!taken) {
-        c.why = "the display takes none, so the chip makes HDR10 or SDR of it";
+        c.why = "the display takes none in this mode, so the chip makes HDR10 or SDR of it";
     } else {
         c.passed_on = true;
         c.ll_policy = caps->dv_tv_led ? TV_LED : PLAYER_LED;
@@ -174,16 +186,22 @@ static void switch_off(struct aml_dovi *dovi)
     show_next_picture(dovi);
 }
 
-bool aml_dovi_begin(struct aml_dovi *dovi, int profile)
+bool aml_dovi_begin(struct aml_dovi *dovi, int profile, const struct aml_mode *mode)
 {
     struct aml_dovi_choice c =
-        aml_dovi_choose(profile, aml_display_caps(dovi->display), dovi->supported,
-                        dovi->force_sdr);
+        aml_dovi_choose(profile, mode, aml_display_caps(dovi->display),
+                        dovi->supported, dovi->force_sdr);
     mp_msg(dovi->log, profile ? MSGL_INFO : MSGL_V, "Dolby Vision %s (profile %d): %s\n",
            c.on ? "on" : "off", profile, c.why);
 
-    // The display and the option stay the same, so two films that need it on
-    // need the same values.
+    // Off in between: until this film's first picture, the driver would choose
+    // the port's colour format by what the chip made of the film before.
+    if (c.on && dovi->now.on && c.passed_on != dovi->now.passed_on) {
+        switch_off(dovi);
+        dovi->now.on = false;
+    }
+    // The display and the option stay the same, so all other films that need it
+    // on need the same values.
     if (c.on && !dovi->now.on) {
         go_black(dovi);
         bool done = switch_on(dovi, &c);
