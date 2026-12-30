@@ -29,6 +29,7 @@ struct aml_film {
     int dovi_profile;   // that of Dolby Vision, 0 for a film without it
     int w, h;           // these and the rate as for aml_mode_choose
     double fps;
+    bool none;          // there is no film after all; the others are 0 then
 };
 
 // What the output has for the decoder. It is in the output's list of devices,
@@ -42,7 +43,8 @@ struct aml {
     // the one of the film before closed; not again after a seek. Return whether
     // the metadata of Dolby Vision have to stay in the film. The decoder may ask
     // from any thread but the output's. Without an answer in time it is false,
-    // and the film plays as its base layer.
+    // and the film plays as its base layer. If the film cannot be played, call
+    // it once more, with none.
     bool (*begin_film)(struct aml *aml, const struct aml_film *film);
     struct vo *vo;
 };

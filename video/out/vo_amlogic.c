@@ -175,6 +175,9 @@ static void answer_decoder(struct vo *vo)
         q->open = false;
         mp_mutex_unlock(&q->lock);
         bool answer = aml_dovi_begin(p->dovi, film.dovi_profile, coming_mode(p, &film));
+        // No picture will come that would do it.
+        if (film.none)
+            correct_format(vo);
         mp_mutex_lock(&q->lock);
         q->answer = answer;
         // Open again: the decoder did not wait, and this answer came too late.

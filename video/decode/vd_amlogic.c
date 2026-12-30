@@ -350,6 +350,8 @@ static struct mp_decoder *create(struct mp_filter *parent,
     // does not take the film.
     if (!p->bitstream || !open_port(f)) {
         talloc_free(f);
+        if (aml->begin_film)
+            aml->begin_film(aml, &(struct aml_film){.none = true});
         return NULL;
     }
     return &p->public;
