@@ -4407,6 +4407,17 @@ Demuxer
     ``--cache-secs`` is used (i.e. when the stream appears to be a network
     stream or the stream cache is enabled).
 
+``--demuxer-cache-all-subs=<yes|no>``
+    Keep the packets of all subtitle tracks of the file in the demuxer cache,
+    not only those of the selected ones (default: no). Turning a subtitle track
+    on is immediate then. Otherwise the demuxer seeks back in the file to get
+    the packets of the track, and drops what it has read ahead. Playback stops
+    until that data is read again, which can take seconds if the file has a high
+    bitrate and is not on a local disk.
+
+    This is applied when a file is opened. It has no effect on discs and on
+    external subtitle files.
+
 ``--demuxer-thread=<yes|no>``
     Run the demuxer in a separate thread, and let it prefetch a certain amount
     of packets (default: yes). Having this enabled leads to smoother playback,

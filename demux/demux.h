@@ -76,6 +76,7 @@ struct demux_opts {
     double min_secs_cache;
     bool access_references;
     int seekable_cache;
+    bool cache_all_subs;
     int index_mode;
     double mf_fps;
     char *mf_type;
@@ -309,6 +310,7 @@ int demux_read_packet_async(struct sh_stream *sh, struct demux_packet **out_pkt)
 int demux_read_packet_async_until(struct sh_stream *sh, double min_pts,
                                   struct demux_packet **out_pkt);
 bool demux_stream_is_selected(struct sh_stream *stream);
+bool demux_stream_is_cache_only(struct sh_stream *stream);
 bool demux_stream_eof_is_lazy(struct sh_stream *stream);
 bool demux_stream_has_packets(struct sh_stream *stream);
 void demux_set_stream_wakeup_cb(struct sh_stream *sh,

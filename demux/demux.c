@@ -117,6 +117,7 @@ const struct m_sub_options demux_conf = {
         {"index", OPT_CHOICE(index_mode, {"default", 1}, {"recreate", 0})},
         {"mf-fps", OPT_DOUBLE(mf_fps)},
         {"mf-type", OPT_STRING(mf_type)},
+        {"demuxer-cache-all-subs", OPT_BOOL(cache_all_subs)},
         {"sub-create-cc-track", OPT_BOOL(create_ccs)},
         {"stream-record", OPT_STRING(record_file)},
         {"video-backward-overlap", OPT_CHOICE(video_back_preroll, {"auto", -1}),
@@ -169,6 +170,7 @@ struct demux_internal {
     struct stats_ctx *stats;
 
     bool can_cache;             // not a slave demuxer; caching makes sense
+    bool cache_all_subs;        // see demux_stream.cache_only
     bool can_record;            // stream recording is allowed
 
     // The demuxer runs potentially in another thread, so we keep two demuxer
@@ -401,6 +403,8 @@ struct demux_stream {
 
     // demuxer state
     bool selected;          // user wants packets from this stream
+    bool cache_only;        // user does not want them now, but may do so later:
+                            // selected, but nothing reads from reader_head
     bool eager;             // try to keep at least 1 packet queued
                             // if false, this stream is disabled, or passively
                             // read (like subtitles)
@@ -905,10 +909,11 @@ static void update_stream_eager_state(struct demux_internal *in)
         struct demux_stream *s = in->streams[n]->ds;
 
         s->still_image = s->sh->still_image;
-        s->eager = s->selected && !s->sh->absent && !s->sh->attached_picture;
+        s->eager = s->selected && !s->cache_only && !s->sh->absent &&
+                   !s->sh->attached_picture;
         if (s->eager && !s->still_image)
             any_av_streams |= s->type != STREAM_SUB;
-        any_streams |= s->selected;
+        any_streams |= s->selected && !s->cache_only;
     }
 
     // Subtitles and sparse still-image video are only eagerly read if there are
@@ -996,6 +1001,13 @@ static void add_missing_streams(struct demux_internal *in,
     }
 }
 
+// With --demuxer-cache-all-subs, the demuxer always reads the subtitle streams.
+static void init_cache_only(struct demux_stream *ds)
+{
+    if (ds->in->cache_all_subs && ds->type == STREAM_SUB)
+        ds->selected = ds->cache_only = ds->in->tracks_switched = true;
+}
+
 // Allocate a new sh_stream of the given type. It either has to be released
 // with talloc_free(), or added to a demuxer with demux_add_sh_stream(). You
 // cannot add or read packets from the stream before it has been added.
@@ -1050,6 +1062,7 @@ static void demux_add_sh_stream_locked(struct demux_internal *in,
         sh->ds->queue = in->current_range->streams[sh->ds->index];
     }
 
+    init_cache_only(ds);
     update_stream_selection_state(in, sh->ds);
 
     switch (ds->type) {
@@ -2796,6 +2809,18 @@ static struct demux_packet *advance_reader_head(struct demux_stream *ds)
     return pkt;
 }
 
+// Let go of the packets that nobody will want any more from the streams that are
+// only cached. The player asks for subtitles from 10 seconds before the playback
+// position, and its decoders are a bit ahead of that with ts.
+static void skip_cache_only(struct demux_internal *in, double ts)
+{
+    for (int n = 0; n < in->num_streams; n++) {
+        struct demux_stream *ds = in->streams[n]->ds;
+        while (ds->cache_only && ds->reader_head && ds->reader_head->pts < ts - 15)
+            advance_reader_head(ds);
+    }
+}
+
 // Return a newly allocated new packet. The pkt parameter may be either a
 // in-memory packet (then a new reference is made), or a reference to
 // packet in the disk cache (then the packet is read from disk).
@@ -2831,7 +2856,7 @@ static int dequeue_packet(struct demux_stream *ds, double min_pts,
 {
     struct demux_internal *in = ds->in;
 
-    if (!ds->selected)
+    if (!ds->selected || ds->cache_only)
         return -1;
     if (in->blocked)
         return 0;
@@ -2932,6 +2957,8 @@ static int dequeue_packet(struct demux_stream *ds, double min_pts,
     double ts = MP_PTS_OR_DEF(pkt->dts, pkt->pts);
     if (ts != MP_NOPTS_VALUE)
         ds->base_ts = ts;
+    if (ds->eager)
+        skip_cache_only(in, ts);
 
     if (pkt->keyframe && ts != MP_NOPTS_VALUE) {
         // Update bitrate - only at keyframe points, because we use the
@@ -3663,6 +3690,11 @@ static struct demuxer *open_given_type(struct mpv_global *global,
 
         update_opts(demuxer);
 
+        in->cache_all_subs = opts->cache_all_subs && in->can_cache &&
+                             !in->d_thread->no_cache_seeking;
+        for (int n = 0; n < in->num_streams; n++)
+            init_cache_only(in->streams[n]->ds);
+
         demux_update(demuxer, MP_NOPTS_VALUE);
 
         demuxer = sub ? sub : demuxer;
@@ -4292,13 +4324,40 @@ static void refresh_track(struct demux_internal *in, struct sh_stream *stream,
     }
 }
 
+// Start or stop reading a stream that is always in the cache. Its packets are
+// there already, so unlike with refresh_track() no seek is needed. Return false
+// if that is not so, because no other stream makes the demuxer read the file.
+static bool select_cached_track(struct demux_internal *in,
+                                struct demux_stream *ds,
+                                double ref_pts, bool selected)
+{
+    ds->cache_only = !selected;
+    update_stream_eager_state(in);
+    if (ds->eager) {
+        // Drop the old packets, and select it like any other stream.
+        ds->selected = false;
+        update_stream_selection_state(in, ds);
+        return false;
+    }
+
+    MP_VERBOSE(in, "%sselect cached track %d\n", selected ? "" : "de", ds->index);
+    ds_clear_reader_state(ds, true);
+    ds->reader_head =
+        find_seek_target(ds->queue, MP_ADD_PTS(ref_pts, -in->ts_offset), 0);
+    wakeup_ds(ds);
+    return true;
+}
+
 static bool select_track(struct demux_internal *in,
                          struct sh_stream *stream,
                          double ref_pts, bool selected)
 {
     struct demux_stream *ds = stream->ds;
-    if (ds->selected == selected)
+    if ((ds->selected && !ds->cache_only) == selected)
         return false;
+    if (in->cache_all_subs && ds->type == STREAM_SUB &&
+        select_cached_track(in, ds, ref_pts, selected))
+        return true;
     MP_VERBOSE(in, "%sselect track %d\n", selected ? "" : "de", stream->index);
     ds->selected = selected;
     update_stream_selection_state(in, ds);
@@ -4391,9 +4450,8 @@ void demuxer_refresh_track(struct demuxer *demuxer, struct sh_stream *stream,
 }
 
 // This is for demuxer implementations only. demuxer_select_track() sets the
-// logical state, while this function returns the actual state (in case the
-// demuxer attempts to cache even unselected packets for track switching - this
-// will potentially be done in the future).
+// logical state, while this function returns the actual state, which includes
+// the streams that are only cached for track switching.
 bool demux_stream_is_selected(struct sh_stream *stream)
 {
     if (!stream)
@@ -4401,6 +4459,16 @@ bool demux_stream_is_selected(struct sh_stream *stream)
     bool r = false;
     mp_mutex_lock(&stream->ds->in->lock);
     r = stream->ds->selected;
+    mp_mutex_unlock(&stream->ds->in->lock);
+    return r;
+}
+
+// Return true if the stream is read (and "selected" for the demuxer), but the
+// user does not want it now.
+bool demux_stream_is_cache_only(struct sh_stream *stream)
+{
+    mp_mutex_lock(&stream->ds->in->lock);
+    bool r = stream->ds->cache_only;
     mp_mutex_unlock(&stream->ds->in->lock);
     return r;
 }
