@@ -44,6 +44,7 @@ struct codec {
     uintptr_t param;        // 1: the times come from AML_SET_TSTAMP_US64
     enum aml_dec_format format;
     bool old;               // the port refuses AML_SET_FRAME_BASE_PATH
+    bool two_layers;        // it is only for films with a second layer
 };
 
 // The driver decodes VC-1 only from a stream: it finds the pictures in it by
@@ -54,6 +55,8 @@ static const struct codec codecs[] = {
     {"hevc",       "/dev/amstream_hevc_frame", AML_VFORMAT_HEVC,   1},
     {"vc1",        "/dev/amstream_vbuf",       AML_VFORMAT_VC1,    0,
      AML_DEC_FORMAT_WVC1, .old = true},
+    // The driver makes a second decoder only for a port that takes a stream.
+    {"hevc",       "/dev/amstream_dves_hevc",  AML_VFORMAT_HEVC,   1, .two_layers = true},
 };
 
 struct aml_feed {
@@ -91,10 +94,10 @@ static bool set(struct aml_feed *f, uint32_t cmd, uint64_t value, const char *wh
     return call_driver(f, AML_IOC_SET, &parm, what);
 }
 
-static const struct codec *find_codec(const char *name)
+static const struct codec *find_codec(const char *name, bool two_layers)
 {
     for (int n = 0; name && n < MP_ARRAY_SIZE(codecs); n++) {
-        if (strcmp(codecs[n].name, name) == 0)
+        if (strcmp(codecs[n].name, name) == 0 && codecs[n].two_layers == two_layers)
             return &codecs[n];
     }
     return NULL;
@@ -147,7 +150,7 @@ static bool start_decoder(struct aml_feed *f, const struct codec *codec,
 
 struct aml_feed *aml_feed_open(struct mp_log *log, const struct aml_feed_params *params)
 {
-    const struct codec *codec = find_codec(params->codec);
+    const struct codec *codec = find_codec(params->codec, params->two_layers);
     if (!codec || !driver_path(params->path) || params->w <= 0 || params->h <= 0 ||
         params->w > MAX_SIDE || params->h > MAX_SIDE)
     {

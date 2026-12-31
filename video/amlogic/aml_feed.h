@@ -41,6 +41,9 @@ struct aml_feed_params {
     int w, h;
     double fps;                 // whole pictures, not fields; 0 if unknown
     enum aml_feed_path path;
+    // Only for hevc: the pictures have a second layer of Dolby Vision in them,
+    // and the driver sets a second decoder to it.
+    bool two_layers;
 };
 
 // Start a decoder. Return NULL, with one line in the log, if it is refused.
