@@ -39,6 +39,7 @@ struct aml_display_caps {
     // work (TV-led) or the chip does (player-led). And if either may be 2160p60.
     bool dv_tv_led, dv_player_led, dv_2160p60;
     bool dv_switches;   // the driver has every one of enum aml_display_switch
+    bool dv_debug;      // and the one for aml_display_send_dv_debug
 };
 
 // Settings of the chip's Dolby Vision that the driver has as properties of the
@@ -87,6 +88,11 @@ bool aml_display_set_switch(struct aml_display *d, enum aml_display_switch which
 
 // Its value in the driver now, -1 if there is none.
 int aml_display_get_switch(struct aml_display *d, enum aml_display_switch which);
+
+// Send one of the driver's own commands for Dolby Vision, such as "enable_fel 1".
+// It is done when this returns. What the driver has cannot be read, so the caller
+// has to undo it. Return false without a word if the driver takes none.
+bool aml_display_send_dv_debug(struct aml_display *d, const char *text);
 
 // Wait for the next refresh and give its time (CLOCK_MONOTONIC, ns). Return
 // false if the display is off, or if no refresh came within 3 s. After such a

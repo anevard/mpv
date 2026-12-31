@@ -51,8 +51,8 @@ enum object { CONNECTOR, CRTC, PLANE, NUM_OBJECTS };
 enum property {
     CONNECTOR_CRTC, CONNECTOR_FRACTIONAL, CONNECTOR_UPDATE,
     CONNECTOR_HDR_CAP, CONNECTOR_DV_CAP,
-    CRTC_MODE, CRTC_ACTIVE, CRTC_HDR_POLICY,
-    CRTC_SWITCHES,      // those of enum aml_display_switch, in its order
+    CRTC_MODE, CRTC_ACTIVE, CRTC_HDR_POLICY, CRTC_DV_DEBUG,
+    CRTC_SWITCHES,     // those of enum aml_display_switch, in its order
     // The plane's properties that are put back start here.
     PLANE_FB = CRTC_SWITCHES + AML_NUM_SWITCHES,
     PLANE_CRTC, PLANE_SRC_X, PLANE_SRC_Y, PLANE_SRC_W, PLANE_SRC_H,
@@ -73,6 +73,7 @@ static const struct {
     [CRTC_MODE]             = {CRTC, "MODE_ID"},
     [CRTC_ACTIVE]           = {CRTC, "ACTIVE"},
     [CRTC_HDR_POLICY]       = {CRTC, "meson.crtc.hdr_policy", true},
+    [CRTC_DV_DEBUG]         = {CRTC, "dv_debug", true},
     [CRTC_SWITCHES + AML_DV_ENABLE]     = {CRTC, "dv_enable", true},
     [CRTC_SWITCHES + AML_DV_LL_POLICY]  = {CRTC, "dv_ll_policy", true},
     [CRTC_SWITCHES + AML_DV_POLICY]     = {CRTC, "dv_policy", true},
@@ -346,6 +347,7 @@ struct aml_display *aml_display_open(void *ta_parent, struct mp_log *log)
     d->caps.dv_switches = true;
     for (int n = 0; n < AML_NUM_SWITCHES; n++)
         d->caps.dv_switches &= !!d->properties[CRTC_SWITCHES + n];
+    d->caps.dv_debug = d->properties[CRTC_DV_DEBUG];
     MP_VERBOSE(d, "Display: %d modes, now %s%s; accepts%s%s%s%s%s SDR\n",
                d->caps.num_modes, d->mode.hdisplay ? d->mode.name : "off",
                d->caps.fractional ? " (1000/1001)" : "", d->caps.hdr10 ? " HDR10," : "",
@@ -489,6 +491,29 @@ bool aml_display_set_switch(struct aml_display *d, enum aml_display_switch which
         MP_ERR(d, "Cannot set %s to %d: %s\n", property_names[property].name, value,
                mp_strerror(errno));
     }
+    drmModeAtomicFree(req);
+    return ok;
+}
+
+bool aml_display_send_dv_debug(struct aml_display *d, const char *text)
+{
+    if (!d->caps.dv_debug)
+        return false;
+    uint32_t blob = 0;
+    drmModeAtomicReq *req = drmModeAtomicAlloc();
+    // The driver adds the zero at the text's end itself.
+    bool ok = req && drmModeCreatePropertyBlob(d->fd, text, strlen(text), &blob) == 0;
+    if (ok) {
+        add(d, req, CRTC_DV_DEBUG, blob);
+        ok = drmModeAtomicCommit(d->fd, req, 0, NULL) == 0;
+    }
+    if (ok) {
+        MP_VERBOSE(d, "dv_debug: %s\n", text);
+    } else {
+        MP_ERR(d, "Cannot send '%s' to dv_debug: %s\n", text, mp_strerror(errno));
+    }
+    if (blob)
+        drmModeDestroyPropertyBlob(d->fd, blob);
     drmModeAtomicFree(req);
     return ok;
 }
