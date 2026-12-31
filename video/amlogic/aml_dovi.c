@@ -45,43 +45,53 @@ struct aml_dovi {
     struct aml_sysfs *sysfs;
     bool supported;     // by the chip and what the driver has loaded for it
     bool force_sdr;
-    struct aml_dovi_choice now;     // for the last film
+    bool always;
+    struct aml_dovi_choice now;    // for the last film
     int found[AML_NUM_SWITCHES];
     int commits;        // mode commits of the display that were looked at
     bool port_dolby;    // the last one chose Dolby Vision's colour format
     bool asked;         // for a commit, since the film began
 };
 
+static bool takes_any(const struct aml_display_caps *caps)
+{
+    return caps->dv_tv_led || caps->dv_player_led;
+}
+
 // Many displays take Dolby Vision in all modes but 2160p50 and 2160p60. The
 // driver has the same rule for what it makes of the film.
 static bool is_taken(const struct aml_display_caps *caps, const struct aml_mode *mode)
 {
     bool is_fast_2160p = mode && mode->h >= 2160 && mode->rate >= 50;
-    return (caps->dv_tv_led || caps->dv_player_led) &&
-           (caps->dv_2160p60 || !is_fast_2160p);
+    return takes_any(caps) && (caps->dv_2160p60 || !is_fast_2160p);
 }
 
 struct aml_dovi_choice aml_dovi_choose(int profile, const struct aml_mode *mode,
                                        const struct aml_display_caps *caps,
-                                       bool supported, bool force_sdr)
+                                       bool supported, bool force_sdr, bool always)
 {
     bool taken = is_taken(caps, mode);
+    always = always && !takes_any(caps);
     if (!profile)
         return (struct aml_dovi_choice){.why = "the film has none"};
     if (!caps->dv_switches)
         return (struct aml_dovi_choice){.why = "the driver has no switches for it"};
     if (!supported)
         return (struct aml_dovi_choice){.why = "the driver says that this device cannot do it"};
+    if (profile == 7 && always)
+        return (struct aml_dovi_choice){.why = "the chip does not get its second layer yet, "
+                                               "so only the base layer is played"};
     if (profile != 5 && profile != 8)
         return (struct aml_dovi_choice){.why = "of this profile only the base layer is played"};
-    if (profile == 8 && force_sdr)
+    // Profile 5 has no base layer that could be looked at.
+    bool needs_chip = profile == 5 || always;
+    if (!needs_chip && force_sdr)
         return (struct aml_dovi_choice){.why = "SDR is asked for, and the base layer gives it"};
-    if (profile == 8 && !taken)
+    if (!needs_chip && !taken)
         return (struct aml_dovi_choice){.why = "the display takes none in this mode, "
                                                "so the base layer is played"};
 
     struct aml_dovi_choice c = {.on = true, .ll_policy = PLAYER_LED, .policy = FOLLOW};
-    // Profile 5 has no base layer that could be looked at.
     if (force_sdr) {
         c.policy = FORCE;
         c.mode = SDR_8BIT;
@@ -128,7 +138,7 @@ static bool is_supported(struct aml_dovi *dovi)
 
 struct aml_dovi *aml_dovi_create(void *ta_parent, struct mp_log *log,
                                  struct aml_display *display, struct aml_sysfs *s,
-                                 bool force_sdr)
+                                 bool force_sdr, bool always)
 {
     struct aml_dovi *dovi = talloc_zero(ta_parent, struct aml_dovi);
     dovi->log = log;
@@ -136,6 +146,7 @@ struct aml_dovi *aml_dovi_create(void *ta_parent, struct mp_log *log,
     dovi->sysfs = s;
     dovi->supported = is_supported(dovi);
     dovi->force_sdr = force_sdr;
+    dovi->always = always;
     for (int n = 0; n < AML_NUM_SWITCHES; n++)
         dovi->found[n] = get(dovi, n);
     dovi->commits = aml_display_caps(display)->mode_commits;
@@ -207,7 +218,7 @@ bool aml_dovi_begin(struct aml_dovi *dovi, int profile, const struct aml_mode *m
     look_at_commits(dovi);
     struct aml_dovi_choice c =
         aml_dovi_choose(profile, mode, aml_display_caps(dovi->display),
-                        dovi->supported, dovi->force_sdr);
+                        dovi->supported, dovi->force_sdr, dovi->always);
     mp_msg(dovi->log, profile ? MSGL_INFO : MSGL_V, "Dolby Vision %s (profile %d): %s\n",
            c.on ? "on" : "off", profile, c.why);
 
@@ -217,7 +228,7 @@ bool aml_dovi_begin(struct aml_dovi *dovi, int profile, const struct aml_mode *m
         switch_off(dovi);
         dovi->now.on = false;
     }
-    // The display and the option stay the same, so all other films that need it
+    // The display and the options stay the same, so all other films that need it
     // on need the same values.
     if (c.on && !dovi->now.on) {
         go_black(dovi);

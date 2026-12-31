@@ -71,6 +71,7 @@ struct priv {
     double initial_fps;         // option: the rate to assume before the first film, 0 for none
     bool deinterlace;           // option: films go through the driver's deinterlacer
     bool force_sdr;             // option: SDR also for a display that takes HDR
+    bool dovi_always;           // option, for tests: Dolby Vision also for a display without it
     bool max_1080p;             // option: 4K films in 1080p also on a 4K display
 };
 
@@ -242,7 +243,8 @@ static int preinit(struct vo *vo)
     p->sysfs = aml_sysfs_create(vo, vo->log);
     aml_sysfs_set(p->sysfs, BLACKOUT_POLICY, "0");
     p->signal = aml_signal_start(vo, vo->log, p->sysfs, p->force_sdr);
-    p->dovi = aml_dovi_create(vo, vo->log, p->display, p->sysfs, p->force_sdr);
+    p->dovi = aml_dovi_create(vo, vo->log, p->display, p->sysfs, p->force_sdr,
+                              p->dovi_always);
     mp_mutex_init(&p->question.lock);
     mp_cond_init(&p->question.answered);
     p->overlay = aml_overlay_create(vo, vo->global, p->display);
@@ -371,6 +373,7 @@ const struct vo_driver video_out_amlogic = {
     },
     .options = (const struct m_option[]) {
         {"deinterlace", OPT_BOOL(deinterlace)},
+        {"dovi-always", OPT_BOOL(dovi_always)},
         {"force-sdr", OPT_BOOL(force_sdr)},
         {"initial-fps", OPT_DOUBLE(initial_fps)},
         {"max-1080p", OPT_BOOL(max_1080p)},

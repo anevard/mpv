@@ -54,12 +54,14 @@ struct aml_dovi_choice {
 // is unknown. supported: the driver says that the device can do it.
 struct aml_dovi_choice aml_dovi_choose(int profile, const struct aml_mode *mode,
                                        const struct aml_display_caps *caps,
-                                       bool supported, bool force_sdr);
+                                       bool supported, bool force_sdr, bool always);
 
-// Changes nothing yet. With force_sdr every film leaves the port as SDR.
+// Changes nothing yet. With force_sdr every film leaves the port as SDR. always
+// is for tests: a display that takes no Dolby Vision gets what the chip makes of
+// the film, also if its base layer could be played. For others it changes nothing.
 struct aml_dovi *aml_dovi_create(void *ta_parent, struct mp_log *log,
                                  struct aml_display *display, struct aml_sysfs *s,
-                                 bool force_sdr);
+                                 bool force_sdr, bool always);
 
 // Get the chip ready for a film. If it returns true, HEVC unit 62 has to stay
 // in the film; if not, 62 and 63 are taken out as ever. Between two films that
