@@ -175,7 +175,8 @@ static void answer_decoder(struct vo *vo)
         struct aml_film film = q->film;
         q->open = false;
         mp_mutex_unlock(&q->lock);
-        bool answer = aml_dovi_begin(p->dovi, film.dovi_profile, coming_mode(p, &film));
+        bool answer = aml_dovi_begin(p->dovi, film.dovi_profile, film.dovi_layer,
+                                     coming_mode(p, &film));
         // No picture will come that would do it.
         if (film.none)
             correct_format(vo);

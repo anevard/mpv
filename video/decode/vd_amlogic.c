@@ -31,6 +31,7 @@
 #include "video/amlogic/aml_bitstream.h"
 #include "video/amlogic/aml_feed.h"
 #include "video/amlogic/aml_frames.h"
+#include "video/amlogic/aml_layer.h"
 #include "video/amlogic/aml_times.h"
 #include "video/amlogic/aml_vc1.h"
 #include "video/mp_image.h"
@@ -305,13 +306,27 @@ static const struct mp_filter_info vd_amlogic_filter = {
 };
 
 // 0 if the film has no Dolby Vision. With an enhancement layer in the same track
-// it is profile 7, of which only the base layer is played. The chip takes Dolby
-// Vision only with HEVC, whatever the label of another film says.
+// it is profile 7. The chip takes Dolby Vision only with HEVC, whatever the label
+// of another film says.
 static int dovi_profile(const struct mp_codec_params *codec)
 {
     if (!codec->dovi || !codec->codec || strcmp(codec->codec, "hevc") != 0)
         return 0;
     return codec->dv_el_present ? 7 : codec->dv_profile;
+}
+
+// Read it from the film's first packet. Only demux_mkv has that before the film
+// plays; from other files the kind of the layer is unknown.
+static enum aml_layer dovi_layer(struct mp_log *log, const struct mp_codec_params *codec)
+{
+    if (dovi_profile(codec) != 7 || !codec->first_packet)
+        return AML_LAYER_UNKNOWN;
+    struct aml_bitstream *b = aml_bitstream_open(log, codec, AML_KEEP_METADATA);
+    if (!b)
+        return AML_LAYER_UNKNOWN;
+    enum aml_layer layer = aml_layer_read(aml_bitstream_convert(b, codec->first_packet));
+    aml_bitstream_close(b);
+    return layer;
 }
 
 static struct mp_decoder *create(struct mp_filter *parent,
@@ -342,13 +357,15 @@ static struct mp_decoder *create(struct mp_filter *parent,
     p->vc1 = aml_vc1_create(f, codec);
     struct aml_film film = {
         .dovi_profile = dovi_profile(codec),
+        .dovi_layer = dovi_layer(f->log, codec),
         .w = codec->disp_w,
         .h = codec->disp_h,
         .fps = codec->fps,
     };
-    bool keep_dovi = aml->begin_film && aml->begin_film(aml, &film);
-    p->bitstream = aml_bitstream_open(f->log, codec,
-                                      keep_dovi ? AML_KEEP_METADATA : AML_KEEP_NONE);
+    enum aml_keep keep = AML_KEEP_NONE;
+    if (aml->begin_film && aml->begin_film(aml, &film))
+        keep = film.dovi_profile == 7 ? AML_KEEP_LAYER : AML_KEEP_METADATA;
+    p->bitstream = aml_bitstream_open(f->log, codec, keep);
     // Not only with the first packet: here mpv can still be told that the chip
     // does not take the film.
     if (!p->bitstream || !open_port(f)) {

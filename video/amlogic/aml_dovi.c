@@ -66,7 +66,8 @@ static bool is_taken(const struct aml_display_caps *caps, const struct aml_mode 
     return takes_any(caps) && (caps->dv_2160p60 || !is_fast_2160p);
 }
 
-struct aml_dovi_choice aml_dovi_choose(int profile, const struct aml_mode *mode,
+struct aml_dovi_choice aml_dovi_choose(int profile, enum aml_layer layer,
+                                       const struct aml_mode *mode,
                                        const struct aml_display_caps *caps,
                                        bool supported, bool force_sdr, bool always)
 {
@@ -78,10 +79,14 @@ struct aml_dovi_choice aml_dovi_choose(int profile, const struct aml_mode *mode,
         return (struct aml_dovi_choice){.why = "the driver has no switches for it"};
     if (!supported)
         return (struct aml_dovi_choice){.why = "the driver says that this device cannot do it"};
-    if (profile == 7 && always)
-        return (struct aml_dovi_choice){.why = "the chip does not get its second layer yet, "
+    // The chip would show a full second layer on this port in wrong colors.
+    if (profile == 7 && layer == AML_LAYER_FULL)
+        return (struct aml_dovi_choice){.why = "its second layer is full, which the chip does not "
+                                               "get yet, so only the base layer is played"};
+    if (profile == 7 && layer != AML_LAYER_MINIMAL)
+        return (struct aml_dovi_choice){.why = "its second layer is of an unknown kind, "
                                                "so only the base layer is played"};
-    if (profile != 5 && profile != 8)
+    if (profile != 5 && profile != 7 && profile != 8)
         return (struct aml_dovi_choice){.why = "of this profile only the base layer is played"};
     // Profile 5 has no base layer that could be looked at.
     bool needs_chip = profile == 5 || always;
@@ -212,15 +217,17 @@ static void look_at_commits(struct aml_dovi *dovi)
         switch_on(dovi, &dovi->now);
 }
 
-bool aml_dovi_begin(struct aml_dovi *dovi, int profile, const struct aml_mode *mode)
+bool aml_dovi_begin(struct aml_dovi *dovi, int profile, enum aml_layer layer,
+                    const struct aml_mode *mode)
 {
     // The film before may have been left between its mode and its first picture.
     look_at_commits(dovi);
     struct aml_dovi_choice c =
-        aml_dovi_choose(profile, mode, aml_display_caps(dovi->display),
+        aml_dovi_choose(profile, layer, mode, aml_display_caps(dovi->display),
                         dovi->supported, dovi->force_sdr, dovi->always);
-    mp_msg(dovi->log, profile ? MSGL_INFO : MSGL_V, "Dolby Vision %s (profile %d): %s\n",
-           c.on ? "on" : "off", profile, c.why);
+    mp_msg(dovi->log, profile ? MSGL_INFO : MSGL_V, "Dolby Vision %s (profile %d%s): %s\n",
+           c.on ? "on" : "off", profile,
+           profile == 7 && layer == AML_LAYER_MINIMAL ? ", minimal second layer" : "", c.why);
 
     // Off in between: until this film's first picture, the driver would choose
     // the port's colour format by what the chip made of the film before.

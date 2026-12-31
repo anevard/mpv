@@ -18,6 +18,7 @@
 #pragma once
 
 #include "video/amlogic/aml_feed.h"
+#include "video/amlogic/aml_layer.h"
 #include "video/hwdec.h"
 
 struct aml_frames;
@@ -27,6 +28,7 @@ struct vo;
 // What the output has to know of a film before it gets its first picture.
 struct aml_film {
     int dovi_profile;   // that of Dolby Vision, 0 for a film without it
+    enum aml_layer dovi_layer;  // the second layer of one of profile 7
     int w, h;           // these and the rate as for aml_mode_choose
     double fps;
     bool none;          // there is no film after all; the others are 0 then
@@ -41,7 +43,8 @@ struct aml {
 
     // Get the chip ready for a film, before its decoder port is opened and with
     // the one of the film before closed; not again after a seek. Return whether
-    // the metadata of Dolby Vision have to stay in the film. The decoder may ask
+    // the metadata of Dolby Vision have to stay in the film, with the second
+    // layer if its profile is 7. The decoder may ask
     // from any thread but the output's. Without an answer in time it is false,
     // and the film plays as its base layer. If the film cannot be played, call
     // it once more, with none.
