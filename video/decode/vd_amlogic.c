@@ -30,6 +30,7 @@
 #include "video/amlogic/aml.h"
 #include "video/amlogic/aml_bitstream.h"
 #include "video/amlogic/aml_feed.h"
+#include "video/amlogic/aml_fill.h"
 #include "video/amlogic/aml_frames.h"
 #include "video/amlogic/aml_layer.h"
 #include "video/amlogic/aml_times.h"
@@ -53,6 +54,7 @@ struct priv {
     struct aml_vc1 *vc1;                // NULL if the film is in another format
     struct aml_bitstream *bitstream;
     struct aml_feed *feed;              // NULL from a seek to the next picture
+    struct aml_fill *fill;              // how full to keep it, NULL with one decoder
     struct aml_times times;             // of the pictures in the chip
     bstr picture;                       // waits for room in the chip, empty if none
     double picture_pts;
@@ -85,7 +87,17 @@ static bool open_port(struct mp_filter *f)
         .path = p->path,
         .two_layers = p->two_layers,
     });
+    if (p->feed && p->two_layers)
+        p->fill = aml_fill_create(f->log);
     return p->feed;
+}
+
+static void close_port(struct priv *p)
+{
+    aml_feed_close(p->feed);
+    p->feed = NULL;
+    aml_fill_close(p->fill);
+    p->fill = NULL;
 }
 
 // Tell mpv that the film is over. Also if the chip fails: the video path has no
@@ -95,6 +107,19 @@ static void finish(struct mp_filter *f)
     struct priv *p = f->priv;
     p->done = true;
     mp_pin_in_write(f->ppins[1], MP_EOF_FRAME);
+}
+
+// With p->fill: whether the next picture may be written, and whether one may be
+// taken. If the port has failed, neither, and the film is over.
+static struct aml_fill_answer ask_fill(struct mp_filter *f)
+{
+    struct priv *p = f->priv;
+    struct aml_feed_level level;
+    if (!aml_feed_get_level(p->feed, &level)) {
+        finish(f);
+        return (struct aml_fill_answer){0};
+    }
+    return aml_fill_ask(p->fill, &level, p->picture.len, aml_times_count(&p->times));
 }
 
 // Return the film's next packet, or NULL if it is still to come, or if the film
@@ -146,6 +171,8 @@ static bool read_picture(struct mp_filter *f)
             p->end_read = p->extra = true;
         } else {
             p->ended = true;
+            if (p->fill)
+                aml_fill_end(p->fill);
             if (p->feed && !aml_feed_end(p->feed))
                 finish(f);
             return false;
@@ -164,7 +191,9 @@ static bool write_pictures(struct mp_filter *f)
             finish(f);
             return false;
         }
-        if (aml_times_full(&p->times) || !aml_feed_room(p->feed, p->picture.len))
+        bool room = p->fill ? ask_fill(f).write :
+                    !aml_times_full(&p->times) && aml_feed_room(p->feed, p->picture.len);
+        if (!room)
             return true;
 
         p->used = true;
@@ -234,8 +263,18 @@ static void take_picture(struct mp_filter *f, bool busy)
         return;
     }
 
+    bool may_take = !p->fill || ask_fill(f).take;
+    if (p->done)
+        return;
+
     struct aml_frame *frame;
-    switch (aml_frames_take(p->frames, &frame)) {
+    enum aml_take_result result = AML_TAKE_LATER;
+    if (may_take) {
+        result = aml_frames_take(p->frames, &frame);
+    } else {
+        aml_frames_wake_later(p->frames);
+    }
+    switch (result) {
     case AML_TAKEN:
         p->any_out = true;
         p->empty_takes = 0;
@@ -279,8 +318,7 @@ static void reset(struct mp_filter *f)
     if (p->used || p->done) {
         // No picture may be out when the port closes.
         aml_frames_new_run(p->frames, wake, f);
-        aml_feed_close(p->feed);
-        p->feed = NULL;
+        close_port(p);
     }
     aml_vc1_reset(p->vc1);
     aml_bitstream_reset(p->bitstream);
@@ -294,7 +332,7 @@ static void destroy(struct mp_filter *f)
 {
     struct priv *p = f->priv;
     aml_frames_new_run(p->frames, NULL, NULL);
-    aml_feed_close(p->feed);
+    close_port(p);
     aml_vc1_reset(p->vc1);
     aml_bitstream_close(p->bitstream);
 }
