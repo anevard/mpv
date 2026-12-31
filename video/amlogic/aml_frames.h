@@ -52,6 +52,11 @@ enum aml_take_result {
 // AML_TAKE_LATER: the driver does not report it.
 enum aml_take_result aml_frames_take(struct aml_frames *f, struct aml_frame **frame);
 
+// For a caller that must not take a picture yet: wake is called once, after
+// 10 ms and not before, also if a picture is ready. If 16 are out, the 10 ms
+// begin when one of them is given back. After an error it is called at once.
+void aml_frames_wake_later(struct aml_frames *f);
+
 // Show the picture from the next refresh on; every earlier one is dropped.
 // Return false and do nothing if it cannot be shown any more: it or a later one
 // was shown already, or a new run has begun. It still has to be dropped.

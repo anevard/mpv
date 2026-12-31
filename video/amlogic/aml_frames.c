@@ -67,7 +67,8 @@ struct aml_frames {
     void *wake_ctx;
     bool wanted;                // the last take found none
     bool woken;                 // the driver reported one, and no take has asked for it yet
-    bool refused;               // the driver did not give what it reported
+    bool refused;               // the driver did not give what it reported, or none may be taken
+                                // yet: wake by the time alone, do not look at the device
     bool failed;
     bool closing;
 };
@@ -253,6 +254,14 @@ enum aml_take_result aml_frames_take(struct aml_frames *f, struct aml_frame **fr
     }
     mp_mutex_unlock(&f->lock);
     return result;
+}
+
+void aml_frames_wake_later(struct aml_frames *f)
+{
+    mp_mutex_lock(&f->lock);
+    f->wanted = f->refused = true;
+    unblock_thread(f);
+    mp_mutex_unlock(&f->lock);
 }
 
 // Return its place in the list, or -1 if the driver has it back already.
