@@ -347,7 +347,8 @@ static struct mp_decoder *create(struct mp_filter *parent,
         .fps = codec->fps,
     };
     bool keep_dovi = aml->begin_film && aml->begin_film(aml, &film);
-    p->bitstream = aml_bitstream_open(f->log, codec, keep_dovi);
+    p->bitstream = aml_bitstream_open(f->log, codec,
+                                      keep_dovi ? AML_KEEP_METADATA : AML_KEEP_NONE);
     // Not only with the first packet: here mpv can still be told that the chip
     // does not take the film.
     if (!p->bitstream || !open_port(f)) {
