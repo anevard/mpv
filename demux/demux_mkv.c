@@ -2376,7 +2376,9 @@ static void probe_x264_garbage(demuxer_t *demuxer)
         if (!sh || sh->type != STREAM_VIDEO)
             continue;
 
-        if (sh->codec->codec && strcmp(sh->codec->codec, "h264") != 0)
+        // What is in a Dolby Vision enhancement layer shows only in a packet, too.
+        if (sh->codec->codec && strcmp(sh->codec->codec, "h264") != 0 &&
+            !sh->codec->dv_el_present)
             continue;
 
         struct block_info *block = NULL;
