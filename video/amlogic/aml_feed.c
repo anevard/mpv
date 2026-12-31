@@ -245,6 +245,18 @@ bool aml_feed_room(struct aml_feed *f, size_t size)
     return status.data_len <= 0 || (status.free_len > 0 && size <= status.free_len);
 }
 
+bool aml_feed_get_level(struct aml_feed *f, struct aml_feed_level *level)
+{
+    struct aml_buf_status status = {0};
+    bool ok = !f->failed && read_status(f, &status);
+    *level = (struct aml_feed_level){
+        .size = status.size,
+        .data = status.data_len,
+        .part = f->taken,
+    };
+    return ok;
+}
+
 bool aml_feed_end(struct aml_feed *f)
 {
     if (!f->failed && !f->ended)

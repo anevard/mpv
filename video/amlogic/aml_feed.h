@@ -67,6 +67,16 @@ enum aml_write_result aml_feed_write(struct aml_feed *f, int64_t pts_us, bstr pi
 // has room for any picture. True after a failure too: the next write tells.
 bool aml_feed_room(struct aml_feed *f, size_t size);
 
+// How full the port's buffer is, in bytes.
+struct aml_feed_level {
+    int size;       // 0 while the driver has no memory for it
+    int data;       // what is in it and not decoded yet
+    size_t part;    // so much of a picture was taken, and the rest is to be written
+};
+
+// Return false if the port has failed.
+bool aml_feed_get_level(struct aml_feed *f, struct aml_feed_level *level);
+
 // The last picture is written: the decoder gives out all it still holds.
 // Return false if the port has failed.
 bool aml_feed_end(struct aml_feed *f);
