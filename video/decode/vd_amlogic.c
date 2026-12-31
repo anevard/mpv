@@ -16,6 +16,7 @@
  */
 
 #include <stdbool.h>
+#include <string.h>
 
 #include "common/codecs.h"
 #include "common/common.h"
@@ -304,10 +305,11 @@ static const struct mp_filter_info vd_amlogic_filter = {
 };
 
 // 0 if the film has no Dolby Vision. With an enhancement layer in the same track
-// it is profile 7, of which only the base layer is played.
+// it is profile 7, of which only the base layer is played. The chip takes Dolby
+// Vision only with HEVC, whatever the label of another film says.
 static int dovi_profile(const struct mp_codec_params *codec)
 {
-    if (!codec->dovi)
+    if (!codec->dovi || !codec->codec || strcmp(codec->codec, "hevc") != 0)
         return 0;
     return codec->dv_el_present ? 7 : codec->dv_profile;
 }
