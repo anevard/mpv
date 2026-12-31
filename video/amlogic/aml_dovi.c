@@ -52,7 +52,7 @@ struct aml_dovi {
     bool always;
     struct aml_dovi_choice now;    // for the last film
     int found[AML_NUM_SWITCHES];
-    bool layer_on;      // switch_on_layer has written something
+    bool layer_on;      // the switches of a full second layer may be on
     int commits;        // mode commits of the display that were looked at
     bool port_dolby;    // the last one chose Dolby Vision's colour format
     bool asked;         // for a commit, since the film began
@@ -163,6 +163,8 @@ struct aml_dovi *aml_dovi_create(void *ta_parent, struct mp_log *log,
         dovi->found[n] = get(dovi, n);
     dovi->commits = aml_display_caps(display)->mode_commits;
     dovi->port_dolby = dovi->found[AML_DV_ENABLE] == 1 && !makes_something_else(dovi);
+    // A player that was killed may have left them on, and they cannot be read.
+    dovi->layer_on = aml_display_caps(display)->dv_debug;
     return dovi;
 }
 
@@ -266,9 +268,11 @@ bool aml_dovi_begin(struct aml_dovi *dovi, int profile, enum aml_layer layer,
 
     // Off in between: until this film's first picture, the driver would choose
     // the port's colour format by what the chip made of the film before. And the
-    // second layer is switched off only after Dolby Vision itself.
-    if (c.on && dovi->now.on && (c.passed_on != dovi->now.passed_on ||
-                                 c.two_layers != dovi->now.two_layers)) {
+    // second layer is switched off only after Dolby Vision itself, also before
+    // the first film that has none.
+    bool is_other = dovi->now.on && (c.passed_on != dovi->now.passed_on ||
+                                     c.two_layers != dovi->now.two_layers);
+    if (c.on && (is_other || (dovi->layer_on && !c.two_layers))) {
         switch_off(dovi);
         dovi->now.on = false;
     }

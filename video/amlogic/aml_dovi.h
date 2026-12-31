@@ -74,8 +74,8 @@ struct aml_dovi *aml_dovi_create(void *ta_parent, struct mp_log *log,
 // Between two films that both go through Dolby Vision it writes nothing, unless
 // only one of them leaves the port as that or has a full second layer. Before
 // the first of them and after the last it switches the video layer off until the
-// next picture. The latter can take 1 s. The rest as for aml_dovi_choose: the
-// mode is not set yet.
+// next picture. The latter can take 1 s, and so can the first if another player
+// left Dolby Vision on. The rest as for aml_dovi_choose: the mode is not set yet.
 bool aml_dovi_begin(struct aml_dovi *dovi, int profile, enum aml_layer layer,
                     const struct aml_mode *mode);
 
