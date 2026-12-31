@@ -49,6 +49,7 @@ struct priv {
     const struct mp_codec_params *codec;
     struct aml_frames *frames;          // the output's
     enum aml_feed_path path;
+    bool two_layers;                    // the film needs the port for two decoders
     struct aml_vc1 *vc1;                // NULL if the film is in another format
     struct aml_bitstream *bitstream;
     struct aml_feed *feed;              // NULL from a seek to the next picture
@@ -82,6 +83,7 @@ static bool open_port(struct mp_filter *f)
         .h = p->codec->disp_h,
         .fps = p->codec->fps,
         .path = p->path,
+        .two_layers = p->two_layers,
     });
     return p->feed;
 }
@@ -329,6 +331,20 @@ static enum aml_layer dovi_layer(struct mp_log *log, const struct mp_codec_param
     return layer;
 }
 
+// Have the output get the chip ready for the film, and open its port. Not only
+// with the first packet: here mpv can still be told that the chip does not take
+// the film.
+static bool begin_film(struct mp_filter *f, struct aml *aml, const struct aml_film *film)
+{
+    struct priv *p = f->priv;
+    enum aml_keep keep = AML_KEEP_NONE;
+    if (aml->begin_film && aml->begin_film(aml, film))
+        keep = film->dovi_profile == 7 ? AML_KEEP_LAYER : AML_KEEP_METADATA;
+    p->two_layers = keep == AML_KEEP_LAYER && film->dovi_layer == AML_LAYER_FULL;
+    p->bitstream = aml_bitstream_open(f->log, p->codec, keep);
+    return p->bitstream && open_port(f);
+}
+
 static struct mp_decoder *create(struct mp_filter *parent,
                                  struct mp_codec_params *codec,
                                  const char *decoder)
@@ -362,13 +378,14 @@ static struct mp_decoder *create(struct mp_filter *parent,
         .h = codec->disp_h,
         .fps = codec->fps,
     };
-    enum aml_keep keep = AML_KEEP_NONE;
-    if (aml->begin_film && aml->begin_film(aml, &film))
-        keep = film.dovi_profile == 7 ? AML_KEEP_LAYER : AML_KEEP_METADATA;
-    p->bitstream = aml_bitstream_open(f->log, codec, keep);
-    // Not only with the first packet: here mpv can still be told that the chip
-    // does not take the film.
-    if (!p->bitstream || !open_port(f)) {
+    bool ready = begin_film(f, aml, &film);
+    if (!ready && p->two_layers) {
+        MP_WARN(f, "Without a second decoder only the film's base layer is played.\n");
+        aml_bitstream_close(p->bitstream);
+        film.dovi_profile = 0;
+        ready = begin_film(f, aml, &film);
+    }
+    if (!ready) {
         talloc_free(f);
         if (aml->begin_film)
             aml->begin_film(aml, &(struct aml_film){.none = true});

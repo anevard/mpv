@@ -32,6 +32,10 @@
 #define TARGET_MODE "/sys/module/aml_media/parameters/amdv_target_mode"
 // Bits 0 to 2, all of them: the device can do Dolby Vision.
 #define SUPPORT_INFO "/sys/class/amdolby_vision/support_info"
+// Which pictures the decoder gives out. 1: all from the first whole one on, 2:
+// only those without an error, which is the driver's own value. With 2, one of
+// the two layers could lose a picture that the other one still has.
+#define NAL_SKIP_POLICY "/sys/module/amvdec_h265/parameters/nal_skip_policy"
 
 enum { TV_LED, PLAYER_LED };                                // dv_ll_policy
 enum { FOLLOW = 1, FORCE = 2 };                             // dv_policy
@@ -48,6 +52,7 @@ struct aml_dovi {
     bool always;
     struct aml_dovi_choice now;    // for the last film
     int found[AML_NUM_SWITCHES];
+    bool layer_on;      // switch_on_layer has written something
     int commits;        // mode commits of the display that were looked at
     bool port_dolby;    // the last one chose Dolby Vision's colour format
     bool asked;         // for a commit, since the film began
@@ -79,11 +84,12 @@ struct aml_dovi_choice aml_dovi_choose(int profile, enum aml_layer layer,
         return (struct aml_dovi_choice){.why = "the driver has no switches for it"};
     if (!supported)
         return (struct aml_dovi_choice){.why = "the driver says that this device cannot do it"};
-    // The chip would show a full second layer on this port in wrong colors.
-    if (profile == 7 && layer == AML_LAYER_FULL)
-        return (struct aml_dovi_choice){.why = "its second layer is full, which the chip does not "
-                                               "get yet, so only the base layer is played"};
-    if (profile == 7 && layer != AML_LAYER_MINIMAL)
+    // Without its second layer the chip would show the film in wrong colors.
+    bool two_layers = profile == 7 && layer == AML_LAYER_FULL;
+    if (two_layers && !caps->dv_debug)
+        return (struct aml_dovi_choice){.why = "the driver has no switch for a full second layer, "
+                                               "so only the base layer is played"};
+    if (profile == 7 && layer == AML_LAYER_UNKNOWN)
         return (struct aml_dovi_choice){.why = "its second layer is of an unknown kind, "
                                                "so only the base layer is played"};
     if (profile != 5 && profile != 7 && profile != 8)
@@ -96,7 +102,8 @@ struct aml_dovi_choice aml_dovi_choose(int profile, enum aml_layer layer,
         return (struct aml_dovi_choice){.why = "the display takes none in this mode, "
                                                "so the base layer is played"};
 
-    struct aml_dovi_choice c = {.on = true, .ll_policy = PLAYER_LED, .policy = FOLLOW};
+    struct aml_dovi_choice c = {.on = true, .two_layers = two_layers,
+                                .ll_policy = PLAYER_LED, .policy = FOLLOW};
     if (force_sdr) {
         c.policy = FORCE;
         c.mode = SDR_8BIT;
@@ -169,6 +176,31 @@ static bool switch_on(struct aml_dovi *dovi, const struct aml_dovi_choice *c)
            set(dovi, AML_HDR10PLUS, 0);
 }
 
+static bool send(struct aml_dovi *dovi, const char *text)
+{
+    return aml_display_send_dv_debug(dovi->display, text);
+}
+
+// For a full second layer, after switch_on. The driver uses such a layer only if
+// both of its switches are on. A mode commit does not change them.
+static bool switch_on_layer(struct aml_dovi *dovi)
+{
+    dovi->layer_on = true;
+    return send(dovi, "enable_fel 1") &&
+           send(dovi, "enable_mel 1") &&
+           aml_sysfs_set(dovi->sysfs, NAL_SKIP_POLICY, "1");
+}
+
+// All of it, also if a part fails: what is left on would harm the next film.
+static void switch_off_layer(struct aml_dovi *dovi)
+{
+    send(dovi, "enable_fel 0");
+    send(dovi, "enable_mel 0");
+    send(dovi, "force_unmap");
+    aml_sysfs_set(dovi->sysfs, NAL_SKIP_POLICY, "2");
+    dovi->layer_on = false;
+}
+
 // The driver keeps the last picture on the screen. With Dolby Vision switched on
 // or off it would have wrong colours.
 static void go_black(struct aml_dovi *dovi)
@@ -199,6 +231,8 @@ static void switch_off(struct aml_dovi *dovi)
 
     set(dovi, AML_HDR10PLUS, 1);
     set(dovi, AML_DV_ENABLE, 0);
+    if (dovi->layer_on)
+        switch_off_layer(dovi);
     show_next_picture(dovi);
 }
 
@@ -227,11 +261,14 @@ bool aml_dovi_begin(struct aml_dovi *dovi, int profile, enum aml_layer layer,
                         dovi->supported, dovi->force_sdr, dovi->always);
     mp_msg(dovi->log, profile ? MSGL_INFO : MSGL_V, "Dolby Vision %s (profile %d%s): %s\n",
            c.on ? "on" : "off", profile,
-           profile == 7 && layer == AML_LAYER_MINIMAL ? ", minimal second layer" : "", c.why);
+           profile != 7 || layer == AML_LAYER_UNKNOWN ? "" :
+           layer == AML_LAYER_FULL ? ", full second layer" : ", minimal second layer", c.why);
 
     // Off in between: until this film's first picture, the driver would choose
-    // the port's colour format by what the chip made of the film before.
-    if (c.on && dovi->now.on && c.passed_on != dovi->now.passed_on) {
+    // the port's colour format by what the chip made of the film before. And the
+    // second layer is switched off only after Dolby Vision itself.
+    if (c.on && dovi->now.on && (c.passed_on != dovi->now.passed_on ||
+                                 c.two_layers != dovi->now.two_layers)) {
         switch_off(dovi);
         dovi->now.on = false;
     }
@@ -239,7 +276,7 @@ bool aml_dovi_begin(struct aml_dovi *dovi, int profile, enum aml_layer layer,
     // on need the same values.
     if (c.on && !dovi->now.on) {
         go_black(dovi);
-        bool done = switch_on(dovi, &c);
+        bool done = switch_on(dovi, &c) && (!c.two_layers || switch_on_layer(dovi));
         show_next_picture(dovi);
         if (!done) {
             MP_ERR(dovi, "The driver refuses Dolby Vision, so it stays off.\n");

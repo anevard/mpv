@@ -47,6 +47,7 @@ struct aml_dovi;
 struct aml_dovi_choice {
     bool on;            // it goes through that part of the chip
     bool passed_on;     // and leaves the port as Dolby Vision
+    bool two_layers;    // its second layer needs a decoder of its own
     int ll_policy, policy, mode;    // see enum aml_display_switch
     const char *why;
 };
@@ -68,11 +69,13 @@ struct aml_dovi *aml_dovi_create(void *ta_parent, struct mp_log *log,
                                  bool force_sdr, bool always);
 
 // Get the chip ready for a film. If it returns true, HEVC unit 62 has to stay
-// in the film, and 63 for profile 7; if not, 62 and 63 are taken out as ever.
+// in the film, and 63 for profile 7, whose full second layer also needs the port
+// for two decoders; if not, 62 and 63 are taken out as ever.
 // Between two films that both go through Dolby Vision it writes nothing, unless
-// only one of them leaves the port as that. Before the first of them and after
-// the last it switches the video layer off until the next picture. The latter
-// can take 1 s. The rest as for aml_dovi_choose: the mode is not set yet.
+// only one of them leaves the port as that or has a full second layer. Before
+// the first of them and after the last it switches the video layer off until the
+// next picture. The latter can take 1 s. The rest as for aml_dovi_choose: the
+// mode is not set yet.
 bool aml_dovi_begin(struct aml_dovi *dovi, int profile, enum aml_layer layer,
                     const struct aml_mode *mode);
 
